@@ -705,7 +705,7 @@ static struct
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "desc",                      UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_Desc   */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_type",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType  */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_addr",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_IPAddr  */
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "mac_addr",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_MacAddr  */
 #endif
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "trusted",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted  */
@@ -729,7 +729,7 @@ static struct
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "desc",                      UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_Desc   */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_type",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType  */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_addr",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr  */
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "mac_addr",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_MacAddr  */
 #endif
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "trusted",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted  */

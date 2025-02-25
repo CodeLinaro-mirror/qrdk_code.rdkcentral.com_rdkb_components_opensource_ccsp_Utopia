@@ -547,7 +547,7 @@ typedef enum _UtopiaValue
     UtopiaValue_ParentalControl_ManagedSiteTrusted_Desc,
     UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType,
     UtopiaValue_ParentalControl_ManagedSiteTrusted_IpAddr,
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     UtopiaValue_ParentalControl_ManagedSiteTrusted_MacAddr,
 #endif
     UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted,
@@ -571,7 +571,7 @@ typedef enum _UtopiaValue
     UtopiaValue_ParentalControl_ManagedServiceTrusted_Desc,
     UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType,
     UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr,
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     UtopiaValue_ParentalControl_ManagedServiceTrusted_MacAddr,
 #endif
     UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted,

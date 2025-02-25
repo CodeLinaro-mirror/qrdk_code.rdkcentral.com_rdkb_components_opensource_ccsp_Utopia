@@ -56,7 +56,7 @@
 #include "utapi.h"
 #include "utapi_util.h"
 #include "utapi_parental_control.h"
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
 #include "secure_wrapper.h"
 #endif
 
@@ -269,7 +269,7 @@ int Utopia_GetTrustedUserByIndex(UtopiaContext *ctx, unsigned long ulIndex, trus
     return 0;
 }
 
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
 /* To collect mac address from listed ipaddress of host */
 static int getmacaddress_fromip(char *ipaddress, int iptype, char *mac, int mac_size)
 {
@@ -318,7 +318,7 @@ int Utopia_SetTrustedUserByIndex(UtopiaContext *ctx, unsigned long ulIndex, cons
     Utopia_SetIndexedInt(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType, index, trusted_user->ipaddrtype);
     Utopia_SetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_IpAddr, index, (char*)trusted_user->ipaddr);
     Utopia_SetIndexedBool(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted, index, trusted_user->trusted);
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     char mac[32];
     int ret = 0;
     memset(mac,0,sizeof(mac));
@@ -389,7 +389,7 @@ int Utopia_DelTrustedUser(UtopiaContext *ctx, unsigned long ins)
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_Desc, count);
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType, count);
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_IpAddr, count);
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)   
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_MacAddr, count);
 #endif
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted, count);
@@ -586,7 +586,7 @@ int Utopia_SetMSTrustedUserByIndex(UtopiaContext *ctx, unsigned long ulIndex, co
     Utopia_SetIndexedInt(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType, index, ms_trusteduser->ipaddrtype);
     Utopia_SetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr, index, (char*)ms_trusteduser->ipaddr);
     Utopia_SetIndexedBool(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted, index, ms_trusteduser->trusted);
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     char mac[32];
     int ret = 0;
     memset(mac,0,sizeof(mac));
@@ -658,7 +658,7 @@ int Utopia_DelMSTrustedUser(UtopiaContext *ctx, unsigned long ins)
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_Desc, count);
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType, count);
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr, count);
-#ifdef _HUB4_PRODUCT_REQ_
+#if defined (_IP_TO_MAC)
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_MacAddr, count);
 #endif
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted, count);
