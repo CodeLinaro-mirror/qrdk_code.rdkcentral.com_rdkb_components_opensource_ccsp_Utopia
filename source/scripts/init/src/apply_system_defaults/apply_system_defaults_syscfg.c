@@ -45,6 +45,9 @@
 #include <cjson/cJSON.h>
 #include "apply_system_defaults_helper.h"
 #include <telemetry_busmessage_sender.h>
+#include "rdkb_global.h"
+#include "rdkb_global_soc.h"
+#include "rdkb_global_device.h"
 
 #define PARTNERS_INFO_FILE                                "/nvram/partners_defaults.json"
 #define PARTNERS_INFO_FILE_ETC                            "/etc/partners_defaults.json"
@@ -75,11 +78,8 @@ int global_fd = 0;
 // we can use one global id for sysevent because we are single threaded
 token_t global_id;
 
-#if defined (_CBR_PRODUCT_REQ_) || defined (_XB6_PRODUCT_REQ_)
-        #define LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-        #define LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
 #define RETRY_COUNT 60
 #define APPLY_PRINT(fmt ...)   {\
@@ -185,7 +185,8 @@ int main( int argc, char **argv )
     {
         char buf[ 64 ] = { 0 };
 
-#if defined(INTEL_PUMA7) && !defined(_XB7_PRODUCT_REQ_)
+//SYNC_SYSCFG_FACTORY_PARTNERID is defined in rdkb_global_device.h
+#if defined (SYNC_SYSCFG_FACTORY_PARTNERID)
         //Below validation is needed to make sure the factory_partnerid and syscfg_partnerid are in sync.
         //This is mainly to address those units where customer_index/factory_partnerid was modified in the field through ARRISXB6-8400.
         v_secure_system( "/lib/rdk/validate_syscfg_partnerid.sh" );
@@ -201,22 +202,16 @@ int main( int argc, char **argv )
         }
         else
         {
-
-#if !defined (_XB6_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_) && !defined(_SR300_PRODUCT_REQ_)
             //Partner ID is null so need to set default partner ID as "comcast"
             memset( PartnerID, 0, sizeof( PartnerID ) );
-#if defined (_RDK_REF_PLATFORM_)
-            sprintf( PartnerID, "%s", "RDKM");
-#else
             //PartnerID is NULL so setting partnerID again as a recovery mechanism.
-            getPartnerIdWithRetry(buf,PartnerID);
-            APPLY_PRINT("%s - PartnerID is NULL so setting partnerID as :%s\n", __FUNCTION__, PartnerID );
-#endif
-            set_syscfg_partner_values( PartnerID, "PartnerID" );
-            APPLY_PRINT("%s - PartnerID is NULL so set default partner :%s\n", __FUNCTION__, PartnerID );
-#else
             //RDKB-23050: Change: Adding few retries to get the partnerId from syscfg.db and if still fails fall back to factory_partnerId
             getPartnerIdWithRetry(buf,PartnerID);
+            APPLY_PRINT("%s - PartnerID is NULL so retrying and setting partnerID as :%s\n", __FUNCTION__, PartnerID );
+//SET_DEFAULT_PARTNERID_TO_SYSCFG is defined in rdkb_global_device.h
+#if defined (SET_DEFAULT_PARTNERID_TO_SYSCFG)
+            APPLY_PRINT("%s - PartnerID is NULL so set default partner :%s to syscfg\n", __FUNCTION__, PartnerID );
+	    set_syscfg_partner_values( PartnerID, "PartnerID" );
 #endif
 
         }

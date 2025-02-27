@@ -54,9 +54,13 @@
 #include <sys/stat.h>
 #include "safec_lib_common.h"
 #include "ccsp_psm_helper.h"
-#if defined (_XB6_PRODUCT_REQ_) || defined(_HUB4_PRODUCT_REQ_) || defined(_SR300_PRODUCT_REQ_)
+#include "rdkb_global.h"
+#include "rdkb_global_soc.h"
+#include "rdkb_global_device.h"
+#if defined (_USE_PARTNERID_FROM_HAL_)
 #include "platform_hal.h"
 #endif
+
 #include <unistd.h>
 #include <stdbool.h>
 #include <cjson/cJSON.h>
@@ -117,11 +121,8 @@ static int convert = 0;
 // we can use one global id for sysevent because we are single threaded
 extern token_t global_id;
 
-#if defined (_CBR_PRODUCT_REQ_) || defined (_XB6_PRODUCT_REQ_)
-        #define LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-	#define LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
 #define RETRY_COUNT 60
 #define APPLY_PRINT(fmt ...)   {\
@@ -732,7 +733,7 @@ static int GetDevicePropertiesEntry (char *pOutput, int size, char *sDevicePropC
 
 static int getFactoryPartnerId (char *pValue)
 {
-#if defined (_XB6_PRODUCT_REQ_) || defined(_HUB4_PRODUCT_REQ_) || defined(_SR300_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_)
+#if defined (_USE_PARTNERID_FROM_HAL_)
 	if(0 == platform_hal_getFactoryPartnerId(pValue))
 	{
 		APPLY_PRINT("%s:%d - %s\n",__FUNCTION__, __LINE__,pValue);
@@ -752,7 +753,6 @@ static int getFactoryPartnerId (char *pValue)
 			sleep(3);
 			count++;
 		}
-		//TCCBR-4426 getFactoryPartnerId is implemented for XB6/HUB4 Products as of now
 		APPLY_PRINT("%s - Failed Get factoryPartnerId \n", __FUNCTION__);
                 t2_event_d("SYS_ERROR_Factorypartner_fetch_failed", 1);
 	}
@@ -816,19 +816,9 @@ int get_PartnerID (char *PartnerID)
 			}
 			else		
 			{
-                                APPLY_PRINT("%s:ERROR.....partnerId from factory also NULL setting it to unknown\n",__FUNCTION__);
-				
-#if defined (_XB6_PRODUCT_REQ_)
-				sprintf( PartnerID, "%s", "unknown" );
-#elif defined (_RDK_REF_PLATFORM_)
-                                sprintf( PartnerID, "%s", "RDKM");
-#elif defined (_SR300_PRODUCT_REQ_) /* Default fall back option for ADA devices SKYH4-4946 */
-				sprintf( PartnerID, "%s", "sky-uk");
-#elif defined (_HUB4_PRODUCT_REQ_) /* Default fall back option for HUB4 devices SKYH4-4946 */
-			        sprintf( PartnerID, "%s", "sky-italia");
-#else
-				sprintf( PartnerID, "%s", "comcast" );
-#endif
+                                APPLY_PRINT("%s:ERROR.....partnerId from factory also NULL setting it to deafult value defined in rdkb_global_device.h\n",__FUNCTION__);
+				//GLOBAL_DEFAULT_PARTNER_ID is defined in rdkb_global_device.h
+				sprintf( PartnerID, "%s", GLOBAL_DEFAULT_PARTNER_ID );
 				APPLY_PRINT("%s - Failed Get factoryPartnerId so set it PartnerID as: %s\n", __FUNCTION__, PartnerID );
                                 t2_event_d("SYS_ERROR_Factorypartner_fetch_failed", 1);
                                 if (strncmp(PartnerID, "comcast", strlen("comcast")) == 0)

@@ -42,43 +42,14 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include "secure_wrapper.h"
+#include "rdkb_global.h"
+#include "rdkb_global_soc.h"
+#include "rdkb_global_device.h"
 const char* SERVICE_NAME            = "multinet";
 
-#ifdef MULTILAN_FEATURE
-#if defined (_CBR_PRODUCT_REQ_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_tchcbr.sh";
-#elif (_COSA_BCM_ARM_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_tchxb6.sh";
-#else
-#if defined (_VLAN_PUMA7_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_xb7.sh";
-#else
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/service_multinet_exec";
-#endif
-#endif
-#else
-#ifdef INTEL_PUMA7
-#if defined (_XB7_PROD_REQ_) && defined (_VLAN_PUMA7_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_xb7.sh";
-#else
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_xb6.sh";
-#endif
-#elif defined (_CBR_PRODUCT_REQ_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_tchcbr.sh";
-#elif defined (RDKB_EXTENDER)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/bridgeutil.sh";
-#elif defined (_SR213_PRODUCT_REQ_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/bridgeutil_sr213.sh";
-#elif defined (_SR300_PRODUCT_REQ_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/bridgeutil_sr300.sh";
-#elif defined (_HUB4_PRODUCT_REQ_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/bridgeutil_hub4.sh";
-#elif defined (_COSA_BCM_ARM_) && ! defined (_PLATFORM_RASPBERRYPI_)
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/vlan_util_tchxb6.sh";
-#else
-const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/service_multinet_exec";
-#endif
-#endif
+//define MULTILAN_SERVICE_HANDLER in rdkb_global_device.h
+#define SERVICE_DEFAULT_HANDLER MULTILAN_SERVICE_HANDLER
+
 /*
  * 3) Custom Events
  *    If the service should receive events other than start stop restart, then
@@ -106,6 +77,7 @@ const char* SERVICE_DEFAULT_HANDLER = "/etc/utopia/service.d/service_multinet_ex
  * keep the define outside of the string quotation symbols
  * eg. "event3|/etc/code|"ACTION_FLAG_NOT_THREADSAFE"|"TUPLE_FLAG_SERIAL
  */
+#if 0 //SERVICE_CUSTOM_EVENTS is replaced with MULTILAN_SERVICE_CUSTOM_EVENTS, and defined in rdkb_global_device.h
 #ifdef MULTILAN_FEATURE
 #if defined (_CBR_PRODUCT_REQ_) 
 const char* SERVICE_CUSTOM_EVENTS[] = { 
@@ -242,6 +214,7 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
     NULL };
 #endif
 #endif
+#endif
 
 #define ONEWIFI_ENABLED "/etc/onewifi_enabled"
 #define OPENVSWITCH_LOADED "/sys/module/openvswitch"
@@ -325,7 +298,7 @@ void srv_register(void) {
       }
       else
       {
-            sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
+            sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, MULTILAN_SERVICE_CUSTOM_EVENTS);
             #if defined (_VLAN_PUMA7_)
             char* str[2];
             str[0] = malloc(110);
@@ -341,7 +314,7 @@ void srv_register(void) {
       }
 
   #else
-    sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
+    sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, MULTILAN_SERVICE_CUSTOM_EVENTS);
 
 #if defined (_VLAN_PUMA7_)
     char* str[2];
