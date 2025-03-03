@@ -69,6 +69,7 @@
 #include "pal_kernel.h"
 #include "igd_platform_independent_inf.h"
 #include "igd_utility.h"
+#include "platform_hal.h"
 
 extern struct upnp_service* IGD_service_WANCommonInterfaceConfigInit(IN VOID* input_index_struct, INOUT FILE *fp);
 extern VOID IGD_service_WANCommonInterfaceConfigEventHandler(IN struct upnp_device  *pdevice,IN struct upnp_service  *pservice);
@@ -92,6 +93,8 @@ LOCAL INT32 _igd_wan_device_desc_file(INOUT FILE *fp,IN const CHAR *uuid)
 {
 	if(fp==NULL)
 		return -1;
+	char serial_number[128] = {'\0'};
+	platform_hal_GetSerialNumber(serial_number);
 	fprintf(fp, "<device>\n");
 		fprintf(fp, "<deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType>\n");
 		fprintf(fp, "<friendlyName>%s</friendlyName>\n",WANDEVICE_FRIENDLY_NAME);
@@ -101,7 +104,7 @@ LOCAL INT32 _igd_wan_device_desc_file(INOUT FILE *fp,IN const CHAR *uuid)
 		fprintf(fp, "<modelName>%s</modelName>\n",(char *)MODULE_NAME);
 		fprintf(fp, "<modelNumber>%s</modelNumber>\n",(char *)MODULE_NUMBER);
 		fprintf(fp, "<modelURL>%s</modelURL>\n",MODULE_URL);
-		fprintf(fp, "<serialNumber>%s</serialNumber>\n",IGD_pii_get_serial_number());
+		fprintf(fp, "<serialNumber>%s</serialNumber>\n",serial_number);
 		fprintf(fp, "<UDN>%s</UDN>\n", uuid);
 		fprintf(fp, "<UPC>%s</UPC>\n",(char *)UPC);
 		fprintf(fp, "<serviceList>\n");
