@@ -361,6 +361,7 @@ NOT_DEF:
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <netinet/in.h>
+#include "nftables.h"
 #include <net/if.h>
 
 #endif
@@ -8808,6 +8809,13 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
    char query[MAX_QUERY];
    FIREWALL_DEBUG("Entering do_parcon_mgmt_device\n"); 
    query[0] = '\0';
+
+   // Initialize nftables (ensure it's only called once)
+   static int nft_initialized = 0;
+   if (!nft_initialized) {
+        nft_init();
+        nft_initialized = 1;
+   }
    rc = syscfg_get(NULL, "manageddevices_enabled", query, sizeof(query)); 
    if (rc == 0 && query[0] != '\0' && query[0] != '0') { // managed device list enabled
       int allow_all = 0;
@@ -8861,11 +8869,28 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
 #if 0
 			fprintf(fp, "-A prerouting_devices -p tcp -m mac --mac-source %s -j prerouting_redirect\n",query);
 #else
-			fprintf(fp, ":LOG_DeviceBlocked_%d_DROP - [0:0]\n", idx);
-			fprintf(fp, "-A LOG_DeviceBlocked_%d_DROP -m limit --limit 1/minute --limit-burst 1  -j LOG --log-prefix LOG_DeviceBlocked_%d_DROP --log-level %d\n", idx, idx, syslog_level);
-			fprintf(fp, "-A LOG_DeviceBlocked_%d_DROP -j prerouting_redirect\n", idx);
-			fprintf(fp, "-A prerouting_devices -p tcp -m mac --mac-source %s -j LOG_DeviceBlocked_%d_DROP\n",query,idx);
-			fprintf(fp, "-A prerouting_devices -p udp -m mac --mac-source %s -j LOG_DeviceBlocked_%d_DROP\n",query,idx);
+			// Create the LOG_DeviceBlocked_<idx>_DROP chain
+	nft_add_rule("inet filter LOG_DeviceBlocked", "limit rate 1/minute burst 1 log prefix \"LOG_DeviceBlocked_DROP\" level 4");
+	nft_add_rule("inet filter LOG_DeviceBlocked", "jump prerouting_redirect");
+
+	// Add rules to prerouting_devices chain based on MAC source
+	char rule[256];  // Ensure this is large enough
+	size_t max_len = sizeof(rule) - 1; // Reserve space for null-terminator
+
+	// Ensure 'query' is safely limited to 128 characters
+	char safe_query[129];
+	strncpy(safe_query, query, sizeof(safe_query) - 1);
+	safe_query[sizeof(safe_query) - 1] = '\0';  // Ensure null termination
+
+	// Format rules safely
+	snprintf(rule, max_len, "ether saddr %s jump LOG_DeviceBlocked_%d_DROP", safe_query, idx);
+	nft_add_rule("inet filter prerouting_devices", rule);
+
+	snprintf(rule, max_len, "meta l4proto udp ether saddr %s jump LOG_DeviceBlocked_%d_DROP", safe_query, idx);
+	nft_add_rule("inet filter prerouting_devices", rule);
+
+	nft_apply();
+
 #endif /* 0 */
             if(cron_fp)
             {
@@ -8880,11 +8905,15 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
 #if 0
 		fprintf(fp, "-A prerouting_devices -p tcp -j prerouting_redirect\n");
 #else
-		fprintf(fp, ":LOG_DeviceBlocked_DROP - [0:0]\n");
-		fprintf(fp, "-A LOG_DeviceBlocked_DROP -m limit --limit 1/minute --limit-burst 1  -j LOG --log-prefix LOG_DeviceBlocked_DROP --log-level %d\n",  syslog_level);
-		fprintf(fp, "-A LOG_DeviceBlocked_DROP -j prerouting_redirect\n");
+    nft_add_rule("inet filter prerouting_devices", "meta l4proto tcp jump LOG_DeviceBlocked_DROP");
 
-        fprintf(fp, "-A prerouting_devices -p tcp -j LOG_DeviceBlocked_DROP\n");
+    // Add rules to LOG_DeviceBlocked_DROP chain
+    nft_add_rule("inet filter LOG_DeviceBlocked_DROP",
+                 "limit rate 1/minute burst 1 log prefix \"LOG_DeviceBlocked_DROP\"");
+
+    nft_add_rule("inet filter LOG_DeviceBlocked_DROP", "jump prerouting_redirect");
+    nft_apply();
+
 #endif /* 0 */
       }
    }
@@ -9043,29 +9072,32 @@ static int do_parcon_mgmt_service(FILE *fp, int iptype, FILE *cron_fp)
             continue;
          }
 
-         fprintf(fp, ":LOG_ServiceBlocked_%d_DROP - [0:0]\n", idx);
-         fprintf(fp, "-A LOG_ServiceBlocked_%d_DROP -m limit --limit 1/minute --limit-burst 1 -j LOG --log-prefix LOG_ServiceBlocked_%d_DROP --log-level %d\n", idx, idx, syslog_level);
-#ifdef CONFIG_CISCO_PARCON_WALLED_GARDEN
+	 // Create the LOG_ServiceBlocked_<idx>_DROP chain
+	nft_add_rule("inet filter LOG_ServiceBlocked_DROP",
+             "limit rate 1/minute burst 1 log prefix \"LOG_ServiceBlocked_DROP\" level 4");
 
-         fprintf(fp, "-A LOG_ServiceBlocked_%d_DROP -p tcp -m multiport --dports 80,8080 -j parcon_service_nfq\n", idx);
-		 /* if we dorp the tcp SYN packet without any FIN or RST, some client will retry many times*/ 
-         fprintf(fp, "-A LOG_ServiceBlocked_%d_DROP -j DROP\n", idx);
-//         fprintf(fp, "-A %s -p tcp -j REJECT --reject-with tcp-reset\n", drop_log);
-//         if(iptype == 4)
-//            fprintf(fp, "-A %s -p udp -j REJECT --reject-with icmp-port-unreachable\n", drop_log);
-//         else
-//            fprintf(fp, "-A %s -p udp -j REJECT --reject-with icmp6-port-unreachable\n", drop_log);
-#else
-         fprintf(fp, "-A LOG_ServiceBlocked_%d_DROP -j DROP\n", idx);
-#endif
-         if (0 == proto || 1 ==  proto) {
-            fprintf(fp, "-A lan2wan_pc_service -p tcp -m tcp --dport %s:%s -j LOG_ServiceBlocked_%d_DROP\n", sdport, edport, idx);
-         }
+	#ifdef CONFIG_CISCO_PARCON_WALLED_GARDEN
+    		// Redirect TCP traffic on ports 80, 8080 to "parcon_service_nfq"
+    		char rule[256];
+    		snprintf(rule, sizeof(rule), "meta l4proto tcp th dport { 80, 8080 } jump parcon_service_nfq");
+    		nft_add_rule("inet filter LOG_ServiceBlocked_DROP", rule);
+	#endif
 
-         if (0 == proto || 2 ==  proto) {
-            fprintf(fp, "-A lan2wan_pc_service -p udp -m udp --dport %s:%s -j LOG_ServiceBlocked_%d_DROP\n", sdport, edport, idx);
-         }
-      }
+	// Drop packets in the LOG_ServiceBlocked_DROP chain
+	char rule[256];
+	nft_add_rule("inet filter LOG_ServiceBlocked_DROP", "drop");
+
+	// Add rules for TCP and UDP traffic in lan2wan_pc_service chain
+	if (0 == proto || 1 == proto) {
+    		snprintf(rule, sizeof(rule), "meta l4proto tcp th dport %s-%s jump LOG_ServiceBlocked_DROP", sdport, edport);
+    		nft_add_rule("inet filter lan2wan_pc_service", rule);
+	}
+
+	if (0 == proto || 2 == proto) {
+    		snprintf(rule, sizeof(rule), "meta l4proto udp th dport %s-%s jump LOG_ServiceBlocked_DROP", sdport, edport);
+    		nft_add_rule("inet filter lan2wan_pc_service", rule);
+	}
+     }
    }
    FIREWALL_DEBUG("Exiting do_parcon_mgmt_service\n"); 
    return(0);
