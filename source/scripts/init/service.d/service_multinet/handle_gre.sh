@@ -52,7 +52,7 @@ source /etc/utopia/service.d/log_capture_path.sh
 source /lib/rdk/t2Shared_api.sh
 THIS=/etc/utopia/service.d/service_multinet/handle_gre.sh
 
-if [ "$BOX_TYPE" = "XB3" ] ; then
+if [ "$SET_RC_PATH" = "true" ] ; then
    export LOG4C_RCPATH=/rdklogger
 fi
 
@@ -251,12 +251,12 @@ create_tunnel () {
     if [ "$USEIPV6" = "true" ]; then
         echo_t "Creating GRETAP over IPv6 with local IP: $LOCAL_IP"
         ip link add name $2 type ip6gretap local $LOCAL_IP remote $1 encaplimit none
-            if [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Arris" ] || [ "$MODEL_NUM" = "INTEL_PUMA" ] ; then
+            if [ "$USE_MTU" = "true" -a "$MANUFACTURE" = "Arris" ] || [ "$MODEL_NUM" = "INTEL_PUMA" ] ; then
                 ip link set $2 txqueuelen 1000 mtu 1500
             fi
     else
         echo_t "Creating GRETAP over IPv4 with local IP: $LOCAL_IP"
-        if [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Arris" ] || [ "$MODEL_NUM" = "INTEL_PUMA" ] ; then
+        if [ "$USE_MTU" = "true" -a "$MANUFACTURE" = "Arris" ] || [ "$MODEL_NUM" = "INTEL_PUMA" ] ; then
         	#Intel Proposed RDKB Generic Bug Fix from XB6 SDK
             ip link add $2 type $GRETYPE remote $1 local $LOCAL_IP dev $WAN_IF $extra $flags
             ip link set $2 txqueuelen 1000 mtu 1500
@@ -548,7 +548,7 @@ update_bridge_frag_config () {
         if [ "$AB_SSID_DELIM" = $br ]; then
             continue
         fi
-   if [ "$BOX_TYPE" = "XB6" ] ; then
+   if [ "$USE_MTU" = "true" ] ; then
         echo add br=$br mtu=$MTU_VAL icmp=y segment=y gw=$2 > /proc/net/mtu_mod
    fi
     done
@@ -619,7 +619,7 @@ set_ssids_enabled() {
            dmcli eRT setv Device.WiFi.SSID.${instance}.X_CISCO_COM_EnableOnline bool true &
            eval eval mask=\\\${mask_\${ssid_${instance}_radio}}
            eval eval mask_\${ssid_${instance}_radio}=$(( (2 ** ($instance - 1)) + $mask )) 
-        if [ "$BOX_TYPE" = "TCCBR" ] || [ "$BOX_TYPE" = "XB6" ]; then
+        if [ "$BOX_TYPE" = "TCCBR" ] || [ "$ENABLE_SSID" = "true" ]; then
            dmcli eRT setv Device.WiFi.SSID.${instance}.Enable bool $2 &
         fi
         done
@@ -1046,7 +1046,7 @@ case "$1" in
             ifconfig ${GRE_IFNAME} down
             sysevent set if_${GRE_IFNAME}-status $IF_DOWN
         fi
-        if [ "$BOX_TYPE" != "XB6" -o "$MODEL_NUM" = "TG4482A" ] && [ "$BOX_TYPE" != "TCCBR" ]; then
+        if [ "$CHECK_SSID_READINST != "true" -o "$MODEL_NUM" = "TG4482A" ] && [ "$BOX_TYPE" != "TCCBR" ]; then
            check_ssids
         fi
       fi
@@ -1128,7 +1128,7 @@ case "$1" in
             if [ xstarted = x$hotspot_started ]; then
                 if [ x != x$curr_tunnel ]; then
                     create_tunnel $curr_tunnel $name
-                    if [ "$BOX_TYPE" = "XB6" ] || [ "$BOX_TYPE" = "TCCBR" ] ; then                                    
+                    if [ "$CHECK_SSID_READINST" = "true" ] || [ "$BOX_TYPE" = "TCCBR" ] ; then                                    
                         read_greInst                                                                    
                         check_ssids 1                                                     
                     fi   

@@ -42,7 +42,7 @@ source /etc/device.properties
 source /etc/utopia/service.d/ulog_functions.sh
 source /etc/utopia/service.d/ut_plat.sh
 
-if [ "$BOX_TYPE" = "XB6" ] && [ "$MANUFACTURE" = "Arris" ]; then
+if [ "LOG4C_PATH" = "etc" ]; then
 	export LOG4C_RCPATH=/etc
 else
 	export LOG4C_RCPATH=/rdklogger
