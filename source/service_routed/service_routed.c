@@ -62,7 +62,7 @@
 #include "util.h"
 #include <telemetry_busmessage_sender.h>
 #include "syscfg/syscfg.h"
-#if defined (_HUB4_PRODUCT_REQ_) || defined (RDKB_EXTENDER_ENABLED)
+#if defined (RDKB_EXTENDER_ENABLED)
 #include "utapi.h"
 #include "utapi_util.h"
 #include "ccsp_dm_api.h"
@@ -79,14 +79,14 @@ static const char* const service_routed_component_id = "ccsp.routed";
 #define RIPD_PID_FILE   "/var/ripd.pid"
 #define ZEBRA_CONF_FILE "/var/zebra.conf"
 
-#if defined (_BWG_PRODUCT_REQ_) || defined (ARRIS_XB3_PLATFORM_CHANGES)
+#if defined (_RIPD_CONF_FILE_PATH_)
 #define RIPD_CONF_FILE  "/var/ripd.conf"
 #else
 #define RIPD_CONF_FILE  "/etc/ripd.conf"
 #endif
 
 #define RA_INTERVAL 60
-#if defined (_HUB4_PRODUCT_REQ_) || defined (RDKB_EXTENDER_ENABLED)
+#if defined (RDKB_EXTENDER_ENABLED)
 #define CCSP_SUBSYS  "eRT."
 #define PSM_VALUE_GET_STRING(name, str) PSM_Get_Record_Value2(bus_handle, CCSP_SUBSYS, name, NULL, &(str))
 static void* bus_handle = NULL;
@@ -716,7 +716,7 @@ static int gen_zebra_conf(int sefd, token_t setok)
     int iresCode = 0;
     char responseCode[10];
     int inCaptivePortal = 0,inWifiCp=0;
-#if defined (_XB6_PROD_REQ_)
+#if defined (_RF_CAPTIVE_PORTAL_ENABLE_)
     int inRfCaptivePortal = 0;
     char rfCpMode[6] = {0};
     char rfCpEnable[6] = {0};
@@ -1185,7 +1185,7 @@ static int gen_zebra_conf(int sefd, token_t setok)
 #endif
 		}
 	}
-#if defined (_XB6_PROD_REQ_)
+#if defined (_RF_CAPTIVE_PORTAL_ENABLE_)
         syscfg_get(NULL, "enableRFCaptivePortal", rfCpEnable, sizeof(rfCpEnable));
         if(rfCpEnable != NULL)
         {
@@ -1442,7 +1442,7 @@ if(!strncmp(out,"true",strlen(out)))
 
                 memset(interface_name,0,sizeof(interface_name));
                 memset(name_servs, 0, sizeof(name_servs));
-                #ifdef _COSA_INTEL_XB3_ARM_
+                #ifdef LnF_INTERFACE_UPDATE
                 char LnFIfName[32] = {0} , LnFBrName[32] = {0} ;
                 syscfg_get( NULL, "iot_ifname", LnFIfName, sizeof(LnFIfName));
                 if( (LnFIfName[0] != '\0' ) && ( strlen(LnFIfName) != 0 ) )

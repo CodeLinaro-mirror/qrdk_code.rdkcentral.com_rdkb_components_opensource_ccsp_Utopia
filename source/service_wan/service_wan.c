@@ -229,10 +229,7 @@ static struct cmd_op cmd_ops[] = {
 #if !defined (FEATURE_RDKB_DHCP_MANAGER)
 static int Getdhcpcpidfile(char *pidfile,int size )
 {
-#if defined(_PLATFORM_IPQ_)
-        strncpy(pidfile,"/tmp/udhcpc.erouter0.pid",size);
-
-#elif (defined _COSA_INTEL_XB3_ARM_) || (defined INTEL_PUMA7)
+#if defined (_UDHCPC_ENABLE_FEATURE_)
       {
 
         
@@ -267,9 +264,7 @@ static int dhcp_stop(const char *ifname)
     }
 
     if (pid <= 0)
-#if defined(_PLATFORM_IPQ_)
-        pid = pid_of("udhcpc", ifname);
-#elif (defined _COSA_INTEL_XB3_ARM_) || (defined INTEL_PUMA7)
+#if defined (_UDHCPC_ENABLE_FEATURE_)
         {
         char udhcpflag[10]="";
         syscfg_get( NULL, "UDHCPEnable_v2", udhcpflag, sizeof(udhcpflag));
@@ -464,7 +459,7 @@ static int dhcp_start(struct serv_wan *sw)
             printf("%s: WAN service not able to get IPv4 configuration"
                    " in 5 lease try\n", __func__);
         }
-#elif (defined _COSA_INTEL_XB3_ARM_) || (defined INTEL_PUMA7)
+#elif defined (_UDHCPC_ENABLE_FEATURE_)
         {
 
             char udhcpflag[10]="";
@@ -500,7 +495,6 @@ static int dhcp_start(struct serv_wan *sw)
 
         if ((err = dhcp_parse_vendor_info(options, VENDOR_OPTIONS_LENGTH,cEthWanMode)) == 0)
         {
-#if defined (_XB6_PRODUCT_REQ_) && defined (_COSA_BCM_ARM_) // TCXB6 and TCXB7 only
         // tcxb6-6655, add "-b" option, so that, udhcpc forks to
         // background if lease cannot be immediately negotiated.
 
@@ -516,11 +510,6 @@ static int dhcp_start(struct serv_wan *sw)
                 err = vsystem("/sbin/udhcpc -b -i %s -p %s -V eRouter1.0 -O ntpsrv -O timezone -O 125 -O 2 -x %s -s /etc/udhcpc.script", sw->ifname, DHCPC_PID_FILE, options);
             }
 #endif /* EROUTER_DHCP_OPTION_MTA */
-#else
-#if !defined (_HUB4_PRODUCT_REQ_)
-            err = vsystem("/sbin/udhcpc -i %s -p %s -V eRouter1.0 -O ntpsrv -O timezone -O 125 -O 2 -x %s -s /etc/udhcpc.script", sw->ifname, DHCPC_PID_FILE, options);
-#endif /* ! _HUB4_PRODUCT_REQ_ */
-#endif /* _XB6_PRODUCT_REQ_ && _COSA_BCM_ARM_ */
         }
 #endif /* _PLATFORM_IPQ_ */
 
@@ -784,7 +773,7 @@ static int wan_start(struct serv_wan *sw)
     /* do start */
     sysevent_set(sw->sefd, sw->setok, "wan_service-status", "starting", 0);
     
-#if (defined _COSA_INTEL_XB3_ARM_)
+#if defined (_WAN0_ROUTING_TRAFFIC_FEATURE_)
     /* For xb3 we have default route for both wan0 and erouter0,
        move wan0 to separate routing table, to make sure we are 
        limiting wan0 traffic only on wan0 */
@@ -1140,7 +1129,7 @@ static int wan_start(struct serv_wan *sw)
 
         /* RDKB-24991 to handle snmpv3 based on wan-status event */
         v_secure_system("sh /lib/rdk/postwanstatusevent.sh &");
-#if (defined _COSA_INTEL_XB3_ARM_)
+#if defined (_CM_ISOLATION_ENABLE_)
         if (cm_isolation_enbld) { 
             fprintf(stderr, "Dumping Route table cmwan and routing rules\n");   
             v_secure_system("ip -6 route show table cmwan && "
@@ -1197,7 +1186,7 @@ static int wan_stop(struct serv_wan *sw)
 #endif
     /* do stop */
     sysevent_set(sw->sefd, sw->setok, "wan_service-status", "stopping", 0);
-#if (defined _COSA_INTEL_XB3_ARM_)    
+#if defined (_WAN0_ROUTING_TRAFFIC_FEATURE_)    
     if (access( "/tmp/wan0_configured", F_OK ) == 0) 
     {
         fprintf(stderr, "Reset Route table and routing rules for wan0\n");
@@ -1343,7 +1332,7 @@ static int wan_stop(struct serv_wan *sw)
     printf("%s wan_service-status is stopped, take log back up\n",__FUNCTION__);
     t2_event_d("RF_ERROR_Wan_down", 1);
     sysevent_set(sw->sefd, sw->setok, "wan_service-status", "stopped", 0);
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_NETWORK_RESPONSE_SCRIPT_MSG_)
     v_secure_system("sh /etc/network_response.sh OnlyForNoRf &");
 #endif
     v_secure_system("/rdklogger/backupLogs.sh false '' wan-stopped");
@@ -1711,12 +1700,9 @@ static int wan_addr_set(struct serv_wan *sw)
     	    /* Should not be executed before wan_service-status is set to started for _PLATFORM_IPQ_ */
 
 #if !defined(_PLATFORM_IPQ_) && !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
-#if defined (_XB6_PRODUCT_REQ_) && defined (_COSA_BCM_ARM_)
             v_secure_system("firewall"); 
-#else
             // TODO : gw_lan_refresh to be removed from here once udhcpc is made generic to all platforms
             v_secure_system("firewall && gw_lan_refresh"); 
-#endif
 #endif
         }
         else
@@ -1728,12 +1714,9 @@ static int wan_addr_set(struct serv_wan *sw)
                 //only for first time
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
                 fprintf(stderr, "[%s] ready is set from misc handler. Doing gw_lan_refresh\n", PROG_NAME);
-#if defined (_XB6_PRODUCT_REQ_) && defined (_COSA_BCM_ARM_)
                 v_secure_system("firewall");
-#else
                 // TODO : gw_lan_refresh to be removed from here once udhcpc is made generic to all platforms
                 v_secure_system("firewall && gw_lan_refresh");
-#endif
 #endif
                 sysevent_set(sw->sefd, sw->setok, "misc-ready-from-mischandler", "false", 0);
     	    }
@@ -1855,9 +1838,7 @@ static int wan_dhcp_start(struct serv_wan *sw)
     int ret = -1;
 #endif
 
-# if defined(_PLATFORM_IPQ_)
-        pid = pid_of("udhcpc", sw->ifname);
-#elif (defined _COSA_INTEL_XB3_ARM_) || (defined INTEL_PUMA7)
+#if defined (_UDHCPC_ENABLE_FEATURE_)
        {
         char udhcpflag[10]="";
         syscfg_get( NULL, "UDHCPEnable_v2", udhcpflag, sizeof(udhcpflag));

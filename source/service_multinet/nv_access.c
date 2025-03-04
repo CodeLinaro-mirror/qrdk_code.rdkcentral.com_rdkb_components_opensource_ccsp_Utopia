@@ -36,7 +36,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "safec_lib_common.h"
-#if defined(_COSA_INTEL_XB3_ARM_) || defined(INTEL_PUMA7)
 #include "ccsp_custom.h"
 #include "ccsp_psm_helper.h"
 #include <ccsp_base_api.h>
@@ -45,7 +44,6 @@
 #if defined(MESH_ETH_BHAUL)
 #include "syscfg/syscfg.h"
 #endif
-#endif /* _COSA_INTEL_XB3_ARM_ */
 #if defined(ENABLE_ETH_WAN) || defined(AUTOWAN_ENABLE)
 #include "ccsp_hal_ethsw.h"
 #endif
@@ -65,14 +63,12 @@ char* typeStrings[] = {
 };
 #endif
 #if defined(MOCA_HOME_ISOLATION) && defined(MULTILAN_FEATURE)
-#if defined(INTEL_PUMA7)
 char* miInterfaceStrings[] = {"sw_5","nmoca0"};
-#elif defined(_COSA_INTEL_XB3_ARM_)
+#else
 char* miInterfaceStrings[] = {"sw_5"};
 #endif
-#endif
 
-#if defined(_COSA_INTEL_XB3_ARM_) || defined(INTEL_PUMA7)
+#if defined(MESH_ETH_BHAUL)
 
 static const char* const multinet_component_id = "ccsp.multinet";
 static void* bus_handle = NULL;
@@ -81,9 +77,9 @@ static void* bus_handle = NULL;
 #define CCSP_CR_COMPONENT_ID "eRT.com.cisco.spvtg.ccsp.CR"
 #define PSM_VALUE_GET_STRING(name, str) PSM_Get_Record_Value2(bus_handle, CCSP_SUBSYS, name, NULL, &(str))
 #define CCSP_BRIDGE_PORT_ETHBHAUL_ALIAS "MeshEthBH"
-#if defined(INTEL_PUMA7)
+#if defined(DEFAULT_CCSP_BRIDGE_PORT_INDEX)
 #define CCSP_BRIDGE_PORT_XHS_INDEX      2
-#elif defined(_COSA_INTEL_XB3_ARM_)
+#else
 #define CCSP_BRIDGE_PORT_XHS_INDEX      4
 #endif
 #if defined(ENABLE_ETH_WAN) || defined(AUTOWAN_ENABLE)
@@ -120,7 +116,6 @@ static int dbusInit( void )
     return ret;
 }
 
-#if defined(MESH_ETH_BHAUL)
 static int mbus_get(char *path, char *val, int size)
 {
     int                      compNum = 0;
@@ -329,12 +324,11 @@ int nv_toggle_ethbhaul_ports(BOOL onOff)
     return retval;
 }
 #endif /* MESH_ETH_BHAUL */
-#endif
 
 int nv_get_members(PL2Net net, PMember memberList, int numMembers) 
 {
 
-#if !defined(_COSA_INTEL_XB3_ARM_) && !defined(INTEL_PUMA7)
+#if !defined(_DBUS_UTILITY_FEATURE_)
 
     int i;
     char cmdBuff[512];
@@ -522,7 +516,7 @@ int nv_get_bridge(int l2netInst, PL2Net net)
 {
     char cmdBuff[128];
 
-#if !defined(_COSA_INTEL_XB3_ARM_) && !defined(INTEL_PUMA7)
+#if !defined(_DBUS_UTILITY_FEATURE_)
 
     char tmpBuf[8];
     FILE* psmcliOut;
@@ -618,7 +612,7 @@ int nv_get_bridge(int l2netInst, PL2Net net)
 	}  
 
 	net->inst = l2netInst;
-#endif /* !_COSA_INTEL_XB3_ARM_ */
+#endif /* !_DBUS_UTILITY_FEATURE_ */
     return 0;
 }
 
@@ -627,7 +621,7 @@ int nv_get_primary_l2_inst(void)
     int primary_l2_inst = 0;
 
 /* Use to get psm value via dbus instead of psmcli util */
-#if !defined(_COSA_INTEL_XB3_ARM_) && !defined(INTEL_PUMA7)
+#if !defined(_DBUS_UTILITY_FEATURE_)
     char cmdBuff[512] = {0};
     char valBuff[80] = {0};
     FILE* psmcliOut = NULL;
@@ -663,7 +657,7 @@ int nv_get_primary_l2_inst(void)
          Ansc_FreeMemory_Callback(pStr);
          pStr = NULL;
     } 
-#endif /* !_COSA_INTEL_XB3_ARM_ */
+#endif /* !_DBUS_UTILITY_FEATURE_ */
 
     return primary_l2_inst;
 }

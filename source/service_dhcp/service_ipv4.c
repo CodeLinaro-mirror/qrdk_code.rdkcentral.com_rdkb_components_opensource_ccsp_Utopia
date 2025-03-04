@@ -130,10 +130,9 @@ void remove_config(int l3_inst)
 	route_delete(l_cSysevent_Cmd);	
     if (!strncmp(l_cIfName, LAN_IF_NAME, 6))
     {
-#if defined (_XB6_PRODUCT_REQ_)
         snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), "%s/%d dev %s", "239.255.255.250", 32, l_cIfName);
         route_delete(l_cSysevent_Cmd);
-#endif
+
         char upnp_status[8] = {0};
         syscfg_get(NULL, "start_upnp_service", upnp_status, sizeof(upnp_status));
         if (!strncmp(upnp_status, "true", 4))
@@ -1381,10 +1380,8 @@ BOOL apply_config(int l3_inst, char *staticIpv4Addr, char *staticIpv4Subnet)
     {
 		//sysevent_set(g_iSyseventfd, g_tSysevent_token, "ipv4_address", l_cCur_Ipv4_Addr, 0);
 		//sysevent_set(g_iSyseventfd, g_tSysevent_token, "snmppa_socket_entry", "add", 0);
-#if defined (_XB6_PRODUCT_REQ_)
 		snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), "%s/%d dev %s", "239.255.255.250", 32, l_cIfName);
 		route_add(l_cSysevent_Cmd);
-#endif
     }
 	// assign lan interface a global ipv6 address
     // I can't find other way to do this. Just put here temporarily.
@@ -1545,7 +1542,7 @@ void load_static_l3 (int l3_inst)
 		       fprintf(g_fArmConsoleLog, "service_ipv4 : Triggering RDKB_FIREWALL_RESTART\n");
                        t2_event_d("SYS_SH_RDKB_FIREWALL_RESTART", 1);
 		       sysevent_set(g_iSyseventfd, g_tSysevent_token, "firewall-restart", "", 0);
-#if (defined _COSA_INTEL_XB3_ARM_)
+#ifdef RDKB_EXTENDER_ENABLED
 		       if(XHS_INST == l3_inst)
 		       {
 			   fprintf(g_fArmConsoleLog, "service_ipv4 : ipv4_5-status,calling dhcp_server-restart lan_not_restart event\n");    
