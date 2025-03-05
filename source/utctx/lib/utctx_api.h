@@ -43,6 +43,10 @@
 #include "autoconf.h"
 #include <utctx/utctx.h>
 
+#include "rdkb_global.h"
+#include "rdkb_global_soc.h"
+#include "rdkb_global_device.h"
+
 /* Utopia defines  */
 #define UTOPIA_STATE_SIZE           (32 * (1024))
 #define UTOPIA_BUF_SIZE             2048
@@ -547,7 +551,7 @@ typedef enum _UtopiaValue
     UtopiaValue_ParentalControl_ManagedSiteTrusted_Desc,
     UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType,
     UtopiaValue_ParentalControl_ManagedSiteTrusted_IpAddr,
-#if defined (_IP_TO_MAC)
+#if defined (TRUSTED_COMP_FEATURE_IPV6)
     UtopiaValue_ParentalControl_ManagedSiteTrusted_MacAddr,
 #endif
     UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted,
@@ -571,7 +575,7 @@ typedef enum _UtopiaValue
     UtopiaValue_ParentalControl_ManagedServiceTrusted_Desc,
     UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType,
     UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr,
-#if defined (_IP_TO_MAC)
+#if defined(TRUSTED_COMP_FEATURE_IPV6)
     UtopiaValue_ParentalControl_ManagedServiceTrusted_MacAddr,
 #endif
     UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted,

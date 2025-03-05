@@ -44,6 +44,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "rdkb_global.h"
+#include "rdkb_global_soc.h"
+#include "rdkb_global_device.h"
 
 /* Utopia transaction node */
 typedef struct _UtopiaTransact_Node
@@ -705,7 +708,7 @@ static struct
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "desc",                      UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_Desc   */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_type",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_IpType  */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_addr",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_IPAddr  */
-#if defined (_IP_TO_MAC)
+#if defined(TRUSTED_COMP_FEATURE_IPV6)
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "mac_addr",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_MacAddr  */
 #endif
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "trusted",                   UtopiaValue_ParentalControl_ManagedSiteTrusted }, /* UtopiaValue_ParentalControl_ManagedSiteTrusted_Trusted  */
@@ -729,7 +732,7 @@ static struct
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "desc",                      UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_Desc   */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_type",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_IpType  */
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "ip_addr",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_IpAddr  */
-#if defined (_IP_TO_MAC)
+#if defined(TRUSTED_COMP_FEATURE_IPV6)
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "mac_addr",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_MacAddr  */
 #endif
     { Utopia_Type_IndexedConfig, Utopia_Event__NONE__,   Utopia_Static__NONE__, Utopia_Index_For_NS,  1, "trusted",                   UtopiaValue_ParentalControl_ManagedServiceTrusted }, /* UtopiaValue_ParentalControl_ManagedServiceTrusted_Trusted  */

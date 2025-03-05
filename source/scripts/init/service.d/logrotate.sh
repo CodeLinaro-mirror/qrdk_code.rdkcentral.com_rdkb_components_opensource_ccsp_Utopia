@@ -2,7 +2,7 @@
 
 source /etc/device.properties
 
-if [ "Log_rotate" == "true" ]; then
+if ${LOG_ROTATE_ENABLED}; then
 source /etc/utopia/service.d/log_capture_path.sh
 VARLOG_DIR_THRESHOLD=3000
 VAR_TMP_FILE_THRESHOLD=1000
@@ -32,7 +32,7 @@ kfile[4]=""
                         size=`du /var/log/"$file" | awk -v sum=0 '{print sum+=$1}' | tail -1`
                        
                         #Find biggest file of those kernel files
-			if [ "Log_rotate" == "true" ]; then
+			if ${LOG_ROTATE_ENABLED}; then
 			if [ $size -gt $bsize ]; then
                               bsize=$size
                               bfile="$file"
@@ -51,7 +51,7 @@ if [ $ksize -gt $VARLOG_DIR_THRESHOLD ]; then
     for i in "${kfile[@]}"
     do
        if [ -n "$i" ]; then
-             if [ "Log_rotate" == "true" ]; then
+             if ${LOG_ROTATE_ENABLED}; then
 	     #tail last 100lines of log from biggest size file
              if [ -n "$bfile" ] && [ $bsize -gt 0 ] && [ "$i" == "$bfile" ]; then
                 echo_t "************* RDKB_VAR_LOG_FILE_NULLIFY ***********************"
@@ -86,7 +86,7 @@ if [ $dir -gt $VARLOG_DIR_THRESHOLD ]; then
 fi
 
 # If any file reaches 1MB inside /var/tmp, empty the file.
-if [ "Log_rotate" == "true" ]; then
+if ${LOG_ROTATE_ENABLED}; then
     var_tmp_files=`ls /var/tmp/`
     for tmp_file in $var_tmp_files; do
         tmp_file_size=`du /var/tmp/$tmp_file | awk -v sum=0 '{print sum+=$1}' | tail -1`
