@@ -16590,6 +16590,71 @@ FIREWALL_DEBUG("exiting firewall service_close()\n");
    return 0;
 }
 
+bool Enable_nftable(void);
+
+bool Enable_nftable(void)
+{
+    char NftableEnabled[8];
+    memset(NftableEnabled, 0, sizeof(NftableEnabled));
+    syscfg_get(NULL, "Nftables_Enabled", NftableEnabled, sizeof(NftableEnabled));
+    FIREWALL_DEBUG("Nftables_Enabled %s\n" COMMA NftableEnabled);
+    if (!strncmp(NftableEnabled, "true", 4))
+           return true;
+    else
+           return false;
+}
+
+void apply_nftables() {
+    // Collect iptables rules
+    FIREWALL_DEBUG("Inside apply_nftables()\n");
+    v_secure_system("iptables-save > /etc/iptables.rules");
+    v_secure_system("ip6tables-save > /etc/ip6tables.rules");
+
+    // Translating iptables rules to nftables format
+    FIREWALL_DEBUG("Translating iptables rules to nft format\n");
+    v_secure_system("iptables-restore-translate -f /etc/iptables.rules > /etc/nftables.rules");
+    v_secure_system("ip6tables-restore-translate -f /etc/ip6tables.rules > /etc/nf6tables.rules");
+
+    // Fixing translation errors
+    v_secure_system("sed -i 's/tcp flags rst \\/ rst limit/tcp flags rst limit/' /etc/nftables.rules");
+    v_secure_system("sed -i 's/exthdr ah exists/ip6 nexthdr ah/' /etc/nf6tables.rules");
+
+    // Flush existing iptables rules
+    v_secure_system("iptables -t filter -F");
+    v_secure_system("iptables -A INPUT -j ACCEPT");
+    v_secure_system("iptables -t mangle -F");
+    v_secure_system("iptables -t nat -F");
+    v_secure_system("iptables -t raw -F");
+    v_secure_system("ip6tables -t filter -F");
+    v_secure_system("ip6tables -t mangle -F");
+    v_secure_system("ip6tables -t nat -F");
+    v_secure_system("ip6tables -t raw -F");
+
+    // Flush nftables rules
+    v_secure_system("nft flush ruleset");
+
+    // Apply the translated nftables rules
+    FIREWALL_DEBUG("Applying the translated nftables rules\n");
+    v_secure_system("nft -f /etc/nftables.rules");
+    v_secure_system("nft -f /etc/nf6tables.rules");
+
+    // Write the current nftables ruleset to the configuration file
+    FIREWALL_DEBUG("Writing nftables rules to nftables.conf file\n");
+    v_secure_system("nft list ruleset > /etc/nftables.conf");
+
+    // Move individual table rules to separate files for better management
+    v_secure_system("nft list table ip filter > /etc/ipv4-filter.nft");
+    v_secure_system("nft list table ip mangle > /etc/ipv4-mangle.nft");
+    v_secure_system("nft list table ip nat > /etc/ipv4-nat.nft");
+    v_secure_system("nft list table ip6 filter > /etc/ipv6-filter.nft");
+    v_secure_system("nft list table ip6 mangle > /etc/ipv6-mangle.nft");
+    v_secure_system("nft list table ip6 nat > /etc/ipv6-nat.nft");
+
+    // Monitoring logic: Collect nftables statistics and write to JSON files for analysis
+    FIREWALL_DEBUG("Monitoring nftables statistics and writing to JSON file\n");
+    v_secure_system("nft -j list ruleset > /etc/nftables-stats.json");
+}
+
 /*
  * Name           :  service_start
  * Purpose        :  Start firewall service (including nat & qos)
@@ -16715,6 +16780,15 @@ static int service_start ()
    /* If firewall is starting for the first time, we need to flush connection tracking */
    if (needs_flush) {
       v_secure_system("conntrack -F");
+   }
+
+   // Call apply_nftables if nftables is enabled
+   if (Enable_nftable()) {
+          FIREWALL_DEBUG("Nftables Enabled.. Applying nftables rules\n");
+           apply_nftables();
+   } else {
+          v_secure_system("nft flush ruleset");
+          FIREWALL_DEBUG("Nftables Disabled.. Applying iptables rules\n");
    }
 
    sysevent_set(sysevent_fd, sysevent_token, "firewall-status", "started", 0);
