@@ -353,6 +353,8 @@ NOT_DEF:
 #include <sys/mman.h>
 #include "secure_wrapper.h"
 #include "util.h"
+#include <stdio.h>
+#include <arpa/inet.h>
 
 
 #if defined  (WAN_FAILOVER_SUPPORTED) || defined(RDKB_EXTENDER_ENABLED)
@@ -1071,6 +1073,27 @@ static BOOL isServiceNeeded()
 }
 #endif
 
+/*
+ * Function to convert subnet mask into CIDR format.
+ * Since NFT rule is throwing syntax error while using subnet mask in the ruleset, use subnet_mask_to_cidr() for convert to CIDR
+ */
+
+
+int subnet_mask_to_cidr(const char *subnet_mask) {
+    struct in_addr addr;
+    if (inet_pton(AF_INET, subnet_mask, &addr) != 1) {
+        return -1; // Invalid subnet mask
+    }
+
+    unsigned int mask = ntohl(addr.s_addr);
+    int cidr = 0;
+    while (mask & 0x80000000) {
+        cidr++;
+        mask <<= 1;
+    }
+    return cidr;
+}
+
 
 static int IsValidIPv6Addr(char* ip_addr_string)
 {
@@ -1106,7 +1129,7 @@ void do_xlat_rule(FILE *nat_fp)
        
        if(strcmp(status,"up") == 0)
        {
-	       fprintf(nat_fp, "-I POSTROUTING -o %s -j SNAT --to-source  %s\n",XLAT_IF,XLAT_IP);
+	       fprintf(nat_fp, "insert rule ip nat POSTROUTING oifname %s counter snat to  %s\n",XLAT_IF,XLAT_IP);
        }
 }
 #endif
@@ -1204,10 +1227,10 @@ int do_mapt_rules_v6(FILE *filter_fp)
     /* Add POSTROUTING rule. */
 #if (IVI_KERNEL_SUPPORT) || (NAT46_KERNEL_SUPPORT) || (FEATURE_SUPPORT_MAPT_NAT46)
     /* bypass IPv6 firewall, let IPv4 firewall handle MAP-T packets */
-    fprintf(filter_fp, "-I wan2lan -d %s -j ACCEPT\n", ipV6address_str);
+    fprintf(filter_fp, "insert rule ip6 filter wan2lan ip6 daddr %s counter accept\n", ipV6address_str);
 
     //SKYH4-5461 - ip6tables lan2wan accept for map-t translated packets because it has already been validated in IPv4 tables.
-    fprintf(filter_fp, "-I lan2wan -s %s -j ACCEPT\n", ipV6address_str);
+    fprintf(filter_fp, "insert rule ip6 filter lan2wan ip6 saddr %s counter accept\n", ipV6address_str);
 
 #endif // (IVI_KERNEL_SUPPORT) || (NAT46_KERNEL_SUPPORT) || (FEATURE_SUPPORT_MAPT_NAT46)
 END:
@@ -1304,7 +1327,7 @@ int do_mapt_rules_v4(FILE *nat_fp, FILE *filter_fp, FILE *mangle_fp)
 #if defined(NAT46_KERNEL_SUPPORT)
     if (strcmp ( devicePartnerId, "sky-uk") == 0) 
     {
-        fprintf(mangle_fp, "-A PREROUTING -i %s -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss %d\n", NAT46_INTERFACE, NAT46_CLAMP_MSS);
+        fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s tcp flags & (syn|rst) == syn counter tcp option maxseg size set %d\n", NAT46_INTERFACE, NAT46_CLAMP_MSS);
     }
 #endif
 
@@ -1576,9 +1599,9 @@ static int do_wan_nat_lan_clients_mapt(FILE *fp)
 #endif
                 if (mapt_config_ratio == 1)
                 {
-		    fprintf(fp, "-A postrouting_towan -s 10.0.0.0/8  -j SNAT --to-source %s\n", mapt_ip_address);
-		    fprintf(fp, "-A postrouting_towan -s 192.168.0.0/16  -j SNAT --to-source %s\n", mapt_ip_address);
-                    fprintf(fp, "-A postrouting_towan -s 172.16.0.0/12  -j SNAT --to-source %s\n", mapt_ip_address);
+		    fprintf(fp, "add rule ip nat postrouting_towan ip saddr 10.0.0.0/8 counter snat to  %s\n", mapt_ip_address);
+		    fprintf(fp, "add rule ip nat postrouting_towan ip saddr 192.168.0.0/16 counter snat to %s\n", mapt_ip_address);
+                    fprintf(fp, "add rule ip nat postrouting_towan ip saddr 172.16.0.0/12 counter snat to %s\n", mapt_ip_address);
                 }
             }
         }
@@ -1602,15 +1625,15 @@ static int do_wan_nat_lan_clients_mapt(FILE *fp)
 void do_webui_rate_limit (FILE *filter_fp)
 {
    FIREWALL_DEBUG("Entering do_webui_rate_limit\n");
-   fprintf(filter_fp, ":%s - [0:0]\n", "webui_limit");
-   fprintf(filter_fp, "-I webui_limit -m state --state ESTABLISHED,RELATED -j ACCEPT\n");
+   fprintf(filter_fp, "add chain ip filter %s\n", "webui_limit");
+   fprintf(filter_fp, "insert rule ip filter webui_limit ct state related,established  counter accept\n");
 #if defined(_HUB4_PRODUCT_REQ_)
-   fprintf(filter_fp, "-A webui_limit -p tcp -m tcp  --tcp-flags FIN,SYN,RST,ACK SYN -m limit --limit 4/sec --limit-burst 10 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter webui_limit tcp flags & (fin|syn|rst|ack) == syn limit rate 4/second burst 10 packets counter accept\n");
 #else
-   fprintf(filter_fp, "-A webui_limit -p tcp -m tcp  --tcp-flags FIN,SYN,RST,ACK SYN -m limit --limit 10/sec --limit-burst 20 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter webui_limit tcp flags & (fin|syn|rst|ack) == syn limit rate 10/second burst 20 packets counter accept\n");
 #endif
-   fprintf(filter_fp, "-A webui_limit -m limit --limit 1/sec --limit-burst 1 -j LOG --log-prefix \"WebUI Rate Limited: \" --log-level 6\n");
-   fprintf(filter_fp, "-A webui_limit -j DROP\n"); 
+   fprintf(filter_fp, "add rule ip filter webui_limit limit rate 1/second burst 1 packets counter log prefix \"WebUI Rate Limited: \" level info\n");
+   fprintf(filter_fp, "add rule ip filter webui_limit counter drop\n"); 
    FIREWALL_DEBUG("Exiting do_webui_rate_limit\n");
 }
 
@@ -3097,10 +3120,10 @@ static int prepare_globals_from_configuration(void)
   // FIREWALL_DEBUG("Entering do_raw_logs\n");       
  if (isLogEnabled) {
       if (isLogSecurityEnabled) {
-         fprintf(fp, "-A xlog_drop_lanattack -j LOG --log-prefix \"UTOPIA: FW.LANATTACK DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip raw xlog_drop_lanattack limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.LANATTACK DROP\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
       }
    }
-   fprintf(fp, "-A xlog_drop_lanattack -j DROP\n");
+   fprintf(fp, "add rule ip raw add rule ip filter xlog_drop_lanattack counter drop\n");
   // FIREWALL_DEBUG("Exiting do_raw_logs\n");       
    return(0);
 }
@@ -3124,82 +3147,82 @@ static int prepare_globals_from_configuration(void)
     */
    if (isLogEnabled) {
       if (isLogOutgoingEnabled) {
-            fprintf(fp, "-A xlog_accept_lan2wan -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.LAN2WAN ACCEPT \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+            fprintf(fp, "add rule ip filter xlog_accept_lan2wan ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.LAN2WAN ACCEPT\" level alert flags tcp sequence,options flags ip options\n");
       }
 
       if (isLogIncomingEnabled) {
-         fprintf(fp, "-A xlog_accept_wan2lan -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.WAN2LAN ACCEPT \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlog_accept_wan2lan ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.WAN2LAN ACCEPT\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
 
-         fprintf(fp, "-A xlog_accept_wan2self -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.WAN2SELF ACCEPT \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "nft add rule ip filter xlog_accept_wan2self ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.WAN2SELF ACCEPT\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
 
-         fprintf(fp, "-A xlog_drop_wan2lan -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.WAN2LAN DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, " add rule ip filter xlog_drop_wan2lan ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.WAN2LAN DROP\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
 
-         fprintf(fp, "-A xlog_drop_wan2self -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.WAN2SELF DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlog_drop_wan2self ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.WAN2SELF DROP\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
 
-         fprintf(fp, "-A xlogdrop -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlogdrop ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.DROP\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
 
-         fprintf(fp, "-A xlogreject -j LOG --log-prefix \"UTOPIA: FW.REJECT \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlogreject limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.REJECT\" level %d flags tcp sequence,options flags ip options\n", syslog_level);
       }
 
 
       if (isLogSecurityEnabled) {
 
-         fprintf(fp, "-A xlog_drop_wanattack -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.WANATTACK DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlog_drop_wanattack ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.WANATTACK DROP \" level info flags tcp sequence,options flags ip options\n");
          
-	 fprintf(fp, "-A xlog_drop_lan2wan_misc -m limit --limit 1/minute -j LOG --log-level %d --log-prefix \"UTOPIA: FW.IPv4 ln2wnmis drop\"\n",syslog_level);
+	 fprintf(fp, "add rule ip filter xlog_drop_lan2wan_misc limit rate 1/minute burst 5 packets counter log prefix \"UTOPIA: FW.IPv4 ln2wnmis drop\" level info\n");
 
-         fprintf(fp, "-A xlog_drop_lanattack -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.LANATTACK DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlog_drop_lanattack ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.LANATTACK DROP \" level info flags tcp sequence,options flags ip options\n");
 
-         fprintf(fp, "-A xlog_drop_lan2self -m state --state NEW -j LOG --log-prefix \"UTOPIA: FW.LAN2SELF DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter xlog_drop_lan2self ct state new  limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.LAN2SELF DROP \" level info flags tcp sequence,options flags ip options\n");
 
-         fprintf(fp,  "-A xlog_drop_lan2wan -j LOG --log-prefix \"UTOPIA: FW.LAN2WAN DROP \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp,  "add rule ip filter xlog_drop_lan2wan limit rate 1/minute burst 1 packets counter log prefix \"UTOPIA: FW.LAN2WAN DROP \" level info flags tcp sequence,options flags ip options\n");
 
          if(isComcastImage) {
-             fprintf(fp, "-A LOG_TR69_DROP -j LOG --log-prefix \"TR-069 ACS Server Blocked: \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+             fprintf(fp, "add rule ip filter LOG_TR69_DROP limit rate 1/minute burst 1 packets counter log prefix \"TR-069 ACS Server Blocked: \" level %d flags tcp sequence,options flags ip options\n", syslog_level);
          }
 
-         fprintf(fp, "-A LOG_SSH_DROP -j LOG --log-prefix \"SSH Connection Blocked: \" --log-level %d --log-tcp-sequence --log-tcp-options --log-ip-options -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter LOG_SSH_DROP limit rate 1/minute burst 1 packets counter log prefix \"SSH Connection Blocked: \" level info flags tcp sequence,options flags ip options\n");
 
-         fprintf(fp, "-A SNMPDROPLOG -j LOG --log-prefix \"SNMP DROP Connection Blocked: \" --log-level %d  -m limit --limit 1/minute --limit-burst 1\n", syslog_level);
+         fprintf(fp, "add rule ip filter SNMPDROPLOG limit rate 1/minute burst 1 packets counter log prefix \"SNMP DROP Connection Blocked:\" level info\n");
       }
 
    }
 
-   fprintf(fp, "-A xlog_accept_lan2wan -j ACCEPT\n");
+   fprintf(fp, "add rule ip filter xlog_accept_lan2wan counter accept\n");
 
-   fprintf(fp, "-A xlog_accept_wan2lan -j ACCEPT\n");
+   fprintf(fp, "add rule ip filter xlog_accept_wan2lan counter accept\n");
 
-   fprintf(fp, "-A xlog_accept_wan2self -j ACCEPT\n");
+   fprintf(fp, "add rule ip filter xlog_accept_wan2self counter accept\n");
 #if !(defined INTEL_PUMA7) && !(defined _COSA_BCM_ARM_) && !defined(_PLATFORM_TURRIS_) && !defined(_COSA_QCA_ARM_)
-   fprintf(fp, "-A xlog_drop_wan2lan -j DROP\n");
+   fprintf(fp, " add rule ip filter xlog_drop_wan2lan counter drop\n");
 #endif
-   fprintf(fp, "-A xlog_drop_wan2self -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_wan2self counter drop\n");
 
-   fprintf(fp, "-A xlog_drop_wanattack -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_wanattack counter drop\n");
 
-   fprintf(fp, "-A xlog_drop_lan2wan_misc -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_lan2wan_misc counter drop\n");
    
-   fprintf(fp, "-A xlog_drop_lanattack -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_lanattack counter drop\n");
 
-   fprintf(fp, "-A xlog_drop_lan2self -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_lan2self counter drop\n");
 
-   fprintf(fp, "-A xlog_drop_lan2wan -j DROP\n");
+   fprintf(fp, "add rule ip filter xlog_drop_lan2wan counter drop\n");
 
-   fprintf(fp, "-A xlogdrop -j DROP\n");
+   fprintf(fp, "add rule ip filter xlogdrop counter drop\n");
 
-   fprintf(fp, "-A xlogreject -p tcp -m tcp -j REJECT --reject-with tcp-reset\n");
+   fprintf(fp, "add rule ip filter xlogreject  counter reject with tcp reset\n");
 
    if(isComcastImage) {
-       fprintf(fp, "-A LOG_TR69_DROP -j DROP\n");
+       fprintf(fp, "add rule ip filter LOG_TR69_DROP counter drop\n");
    }
 
-   fprintf(fp, "-A LOG_SSH_DROP -j DROP\n");
+   fprintf(fp, "add rule ip filter LOG_SSH_DROP counter drop\n");
 
    //SNMPv3 
-   fprintf(fp, "-A SNMPDROPLOG -j DROP\n");
+   fprintf(fp, "add rule ip filter SNMPDROPLOG counter drop\n");
 
    // for non tcp
-   fprintf(fp, "-A xlogreject -j DROP\n");
+   fprintf(fp, "add rule ip filter xlogreject counter drop\n");
     //       FIREWALL_DEBUG("Exiting do_logs\n");       
    return(0);
 }
@@ -3232,6 +3255,7 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
    char query[MAX_QUERY];
    int  rc;
    int  count;
+   int cidr;
 #ifndef INTEL_PUMA7
    char *tmp = NULL;
 #endif
@@ -3259,6 +3283,8 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
        isFeatureDisabled = FALSE;
    }
 #endif
+
+   cidr = subnet_mask_to_cidr(lan_netmask);
 
    for (idx=1 ; idx<=count ; idx++) {
       namespace[0] = '\0';
@@ -3379,6 +3405,9 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
           continue;
       }
 
+      
+	 fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s masquerade\n", lan_ifname );
+
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
       if (isMAPTReady == TRUE )
       {
@@ -3406,9 +3435,10 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Single Port Forwarding --- BOTH" );
 #endif
-             fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
- 
-             fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+	     fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+
+	    fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+
           }
 #endif //IVI_KERNEL_SUPPORT
           }
@@ -3419,7 +3449,8 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
     if ( (0 == strcmp("both", prot) || 0 == strcmp("tcp", prot)) && (privateIpCheck(toip)) )
 	  {
 	     if (isNatReady) {
-            fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+	    fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
+
          }
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -3429,14 +3460,14 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
       
              int tcp_protocol = 100;
              int ret =0;
-             fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+             fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
              if (isBothProtocol == FALSE)
              {
 #ifdef FEATURE_MAPT_DEBUG
                  LOG_PRINT_MAIN("ivictl: ivictl -p -a %s -p %s -q %s -P %d ",
                      toip, external_port, external_port, tcp_protocol);
 #endif
-                 ret = v_secure_system("ivictl -p -a %s -p %s -q %s -P %d ",
+                ret = v_secure_system("ivictl -p -a %s -p %s -q %s -P %d ",
                      toip, external_port, external_port, tcp_protocol);
                  FIREWALL_DEBUG("ret val of v_secure_system %d\n",ret);
             }
@@ -3446,14 +3477,14 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Single Port Forwarding --- TCP" );
 #endif
-                fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+                fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
             }
 #endif //IVI_KERNEL_SUPPORT
          }
 #endif //FEATURE_MAPT
          if(isHairpin){
              if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
                 #ifndef INTEL_PUMA7
                 if(strcmp(internal_port, "0")){
                     tmp = internal_port; 
@@ -3461,7 +3492,7 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
                     tmp = external_port;
                 }
                 //ARRISXB6-4723 - Below SNAT rule is causing access issues for LAN-wifi clients when port forwarding is enabled in XB6, hence the conditional check.
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, tmp, natip4);
+		fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), toip, tmp, natip4);
                 #endif
             }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -3469,7 +3500,8 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
           {
               if(isMAPTReady)
               {
-                  fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+		  fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+
 
                   if(strcmp(internal_port, "0")){
                       tmp = internal_port; 
@@ -3477,33 +3509,39 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
                       tmp = external_port;
                   }
 
-                  fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, tmp, mapt_ip_address);
+		  fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), toip, tmp, mapt_ip_address);
+
               }
           }
 #endif
          }else if (!isNatRedirectionBlocked) {
-            fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", lan_ipaddr, external_port, toip, port_modifier);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s counter dnat to %s%s\n", lan_ipaddr, external_port, toip, port_modifier);
          
             if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
             }
 
             if(strcmp(internal_port, "0")){
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, internal_port, lan_ipaddr);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, internal_port, lan_ipaddr);
             }else{
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, external_port, lan_ipaddr);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, external_port, lan_ipaddr);
             }
          }
          if (filter_fp) {
             if(strcmp(internal_port, "0")){
-                fprintf(filter_fp, "-A wan2lan_forwarding_accept -p tcp -m tcp -d %s --dport %s -j xlog_accept_wan2lan\n", toip, internal_port);
+                fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s tcp dport %s counter jump xlog_accept_wan2lan\n", toip, internal_port);
+//		fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept tcp daddr %s dport %s jump xlog_accept_wan2lan\n", toip, internal_port);
+
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -p tcp -m tcp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, internal_port);
+	    fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s tcp sport %s counter jump xlog_accept_lan2wan\n", toip, internal_port);
+
 #endif
          }else{
-            fprintf(filter_fp, "-A wan2lan_forwarding_accept -p tcp -m tcp -d %s --dport %s -j xlog_accept_wan2lan\n", toip, external_port);
+	    fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s tcp dport %s counter jump xlog_accept_wan2lan\n", toip, external_port);
+
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -p tcp -m tcp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, external_port);
+	    fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s tcp sport %s counter jump xlog_accept_lan2wan\n", toip, external_port);
+
 #endif
          }
 
@@ -3512,7 +3550,8 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
       if ((0 == strcmp("both", prot) || 0 == strcmp("udp", prot)) &&  (privateIpCheck(toip)) )	
 	  {
 		 if (isNatReady) {
-            fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+	    fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
+
          }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
          if(isMAPTReady)
@@ -3520,7 +3559,8 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
 #if defined(IVI_KERNEL_SUPPORT)
              char udp_protocol[BUFLEN_8] = "010";
              int ret = 0;
-             fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+	     fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+
              if (isBothProtocol == FALSE)
              {
 #ifdef FEATURE_MAPT_DEBUG
@@ -3537,14 +3577,14 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Single Port Forwarding --- UDP" );
 #endif
-                 fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+                 fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
              }
 #endif //IVI_KERNEL_SUPPORT
          }
 #endif //FEATURE_MAPT
          if(isHairpin){
              if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
                #ifndef INTEL_PUMA7 
                 if(strcmp(internal_port, "0")){
                     tmp = internal_port; 
@@ -3552,7 +3592,7 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
                     tmp = external_port;
                 }
                 //ARRISXB6-4723 - Below SNAT rule is causing access issues for LAN-wifi clients when port forwarding is enabled in XB6, hence the conditional check.
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, tmp, natip4);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, tmp, natip4);
                 #endif
             }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -3561,7 +3601,7 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
             {
                 if(IsValidIPv4Addr(mapt_ip_address))
                 {
-                    fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
+                    fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s counter dnat to %s%s\n", mapt_ip_address, external_port, toip, port_modifier);
                 }
             }
             if(strcmp(internal_port, "0")){
@@ -3572,40 +3612,49 @@ static int do_single_port_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, 
 
             if(IsValidIPv4Addr(mapt_ip_address))
             {
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, tmp, mapt_ip_address);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, tmp, mapt_ip_address);
             }
         }
 #endif
          }else if (!isNatRedirectionBlocked) {
-            fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", lan_ipaddr, external_port, toip, port_modifier);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s counter dnat to %s%s\n", lan_ipaddr, external_port, toip, port_modifier);
 
             if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s -j DNAT --to-destination %s%s\n", natip4, external_port, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s counter dnat to %s%s\n", natip4, external_port, toip, port_modifier);
             }
 
             if(strcmp(internal_port, "0")){
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, internal_port, lan_ipaddr);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, internal_port, lan_ipaddr);
             }else{
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, external_port, lan_ipaddr);
+
+		fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), toip, external_port, lan_ipaddr);
+
             }
          }
+
+
          if (filter_fp) {
             if(strcmp(internal_port, "0")){
-                fprintf(filter_fp, "-A wan2lan_forwarding_accept -p udp -m udp -d %s --dport %s -j xlog_accept_wan2lan\n", toip, internal_port);
+		fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s udp dport %s counter jump xlog_accept_wan2lan\n", toip, internal_port);
+
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -p udp -m udp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, internal_port);
+	    fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s udp sport %s counter jump xlog_accept_lan2wan\n", toip, internal_port);
+
 #endif
          }else{
-            fprintf(filter_fp, "-A wan2lan_forwarding_accept -p udp -m udp -d %s --dport %s -j xlog_accept_wan2lan\n",  toip, external_port);
+	    fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s udp dport %s counter jump xlog_accept_wan2lan\n", toip, external_port);
+
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -p udp -m udp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, external_port);
+	    fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s udp sport %s counter jump xlog_accept_lan2wan\n", toip, external_port);
+
 #endif
             }
          }
       }
 #ifndef PORTMAPPING_2WAY_PASSTHROUGH
             if (filter_fp) {
-                fprintf(filter_fp, "-A lan2wan_forwarding_accept -m conntrack --ctstate DNAT -j xlog_accept_lan2wan\n", toip, internal_port);
+		fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ct state dnat jump xlog_accept_lan2wan\n");
+
             }
 #endif
    }
@@ -3724,8 +3773,8 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
 /* if TRUE static IP not be configed , skip one 2 one nat */
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
                  if (isWanReady && isWanStaticIPReady) {
-                    fprintf(nat_fp, "-A prerouting_fromwan -d %s -j DNAT --to-destination %s\n", public_ip, toip);
-                    fprintf(nat_fp, "-A postrouting_towan -s %s -j SNAT --to-source %s\n", toip, public_ip);
+                    fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s counter dnat to %s\n", public_ip, toip);
+                    fprintf(nat_fp, "add rule ip nat postrouting_towan ip saddr %s counter snat  %s\n", toip, public_ip);
 
 		    #if defined(_BWG_PRODUCT_REQ_)
 		    fprintf(stderr, "%s:1-to-1 NAT StaticIP =%s StaticNatCount =%d \n",__FUNCTION__, public_ip, StaticNatCount);
@@ -3735,15 +3784,15 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
 		    #endif
 
                     if (filter_fp) {
-                        fprintf(filter_fp, "-A wan2lan_forwarding_accept  -d %s -j xlog_accept_wan2lan\n", toip);
+                        fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s counter jump xlog_accept_wan2lan \n", toip);
                         /* one 2 one should work even nat disable */ 
                         if(!isNatReady){
-                            fprintf(filter_fp, "-I lan2wan_disable -s %s -j xlog_accept_lan2wan\n", toip);
-                            fprintf(filter_fp, "-I wan2lan_disabled -d %s -j xlog_accept_wan2lan\n", toip);
+                            fprintf(filter_fp, "insert rule ip filter lan2wan_disable ip saddr %s counter jump xlog_accept_lan2wan\n", toip);
+                            fprintf(filter_fp, "insert rule ip filter wan2lan_disabled ip daddr %s counter jump xlog_accept_wan2lan\n", toip);
                         }
 
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-                        fprintf(filter_fp, "-A lan2wan_forwarding_accept -s %s -j xlog_accept_lan2wan\n", toip);
+                        fprintf(filter_fp, " add rule ip filter lan2wan_forwarding_accept ip saddr %s counter jump xlog_accept_lan2wan \n", toip);
 #endif
                     }
                  }
@@ -3860,11 +3909,11 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
       //PortForwarding in IPv6 is to overwrite the Firewall wan2lan rules
       if(iptype == AF_INET6) {
           if (0 == strcmp("both", prot) || 0 == strcmp("tcp", prot)) {
-              fprintf(filter_fp_v6, "-A wan2lan -p tcp -m tcp -d %s --dport %s:%s -j ACCEPT\n", toipv6, sdport, edport);
+              fprintf(filter_fp_v6, "add rule ip6 filter wan2lan ip6 daddr %s tcp dport %s-%s counter accept\n", toipv6, sdport, edport);
           }
 
           if (0 == strcmp("both", prot) || 0 == strcmp("udp", prot)) {
-              fprintf(filter_fp_v6, "-A wan2lan -p udp -m udp -d %s --dport %s:%s -j ACCEPT\n", toipv6, sdport, edport);
+              fprintf(filter_fp_v6, "add rule ip6 filter wan2lan ip6 daddr %s udp dport %s-%s counter accept\n", toipv6, sdport, edport);
           }
 
           continue;
@@ -3901,8 +3950,9 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Range Port Forwarding --- BOTH" );
 #endif
-              fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
-              fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+              fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+	    
+              fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
 #endif //IVI_KERNEL_SUPPORT
           }
       }
@@ -3912,7 +3962,7 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
       if ((0 == strcmp("both", prot) || 0 == strcmp("tcp", prot)) && (privateIpCheck(toip)))
 	  {
 		 if (isNatReady) {
-            fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
          }
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -3923,7 +3973,7 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
             int index;
             int range = 0;
             int ret =0;
-            fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
             if (isBothProtocol == FALSE)
             {
                     range = atoi(edport) - atoi(sdport);
@@ -3944,49 +3994,52 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Range Port Forwarding --- TCP" );
 #endif
-              fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+              fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
             }
 #endif //IVI_KERNEL_SUPPORT
          }
 #endif //FEATURE_MAPT
+       //
+         int cidr = subnet_mask_to_cidr(lan_netmask);
+
          if(isHairpin){
              if (isNatReady) {
-                fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+                fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
  
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, natip4);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, natip4);
             }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
          if(isMAPTReady)
          {
-             fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+             fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
              if (IsValidIPv4Addr(mapt_ip_address))
              {
-                 fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, mapt_ip_address);
+                 fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, mapt_ip_address);
              }
          }
 #endif 
          }else if (!isNatRedirectionBlocked) {
-            fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", lan_ipaddr, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", lan_ipaddr, sdport, edport, toip, target_internal_port);
 
             if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s tcp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
             }
 
-            fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, lan_ipaddr);
+            fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, lan_ipaddr);
          }
 
          if (filter_fp) {
-            fprintf(filter_fp, "-A wan2lan_forwarding_accept -p tcp -m tcp -d %s --dport %s -j xlog_accept_wan2lan\n", toip, match_internal_port);
+            fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s tcp dport %s counter jump xlog_accept_wan2lan\n", toip, match_internal_port);
 
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -p tcp -m tcp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, match_internal_port);
+            fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s tcp sport %s counter jump xlog_accept_lan2wan\n", toip, match_internal_port);
 #endif
          }
       }
       if ((0 == strcmp("both", prot) || 0 == strcmp("udp", prot)) &&  (privateIpCheck(toip)) )
 	  {
 		 if (isNatReady) {
-            fprintf(nat_fp,  "-A prerouting_fromwan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp,  "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
          }
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -3997,7 +4050,7 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
             int range = 0;
             int index;
             int ret =0;
-            fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
               
             if (isBothProtocol == FALSE )
             {
@@ -4019,49 +4072,51 @@ static int do_port_range_forwarding(FILE *nat_fp, FILE *filter_fp, int iptype, F
 #ifdef FEATURE_MAPT_DEBUG
               LOG_PRINT_MAIN("Enabling Range Port Forwarding --- UDP" );
 #endif
-              fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+              fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
             }
 #endif //IVI_KERNEL_SUPPORT
          }
 #endif //FEATURE_MAPT
+      
+	 int cidr = subnet_mask_to_cidr(lan_netmask);
          if(isHairpin){
              if (isNatReady) {
-                fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+                fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
  
-                fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, natip4);
+                fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, natip4);
             }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
          if(isMAPTReady)
          {
              if (IsValidIPv4Addr(mapt_ip_address))
              {
-                 fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
+                 fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", mapt_ip_address, sdport, edport, toip, target_internal_port);
             
-                 fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, mapt_ip_address);
+                 fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, mapt_ip_address);
              }
          }
 #endif
          }else if (!isNatRedirectionBlocked) {
-            fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", lan_ipaddr, sdport, edport, toip, target_internal_port);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", lan_ipaddr, sdport, edport, toip, target_internal_port);
 
             if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s --dport %s:%s -j DNAT --to-destination %s%s\n", natip4, sdport, edport, toip, target_internal_port);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s udp dport %s-%s counter dnat to %s%s\n", natip4, sdport, edport, toip, target_internal_port);
             }
 
-            fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, match_internal_port, lan_ipaddr);
+            fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, cidr, toip, match_internal_port, lan_ipaddr);
         }
 
         if(filter_fp){
-            fprintf(filter_fp, "-A wan2lan_forwarding_accept -p udp -m udp -d %s --dport %s -j xlog_accept_wan2lan\n", toip, match_internal_port);
+            fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s udp dport %s counter jump xlog_accept_wan2lan\n", toip, match_internal_port);
 
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-         fprintf(filter_fp, "-A lan2wan_forwarding_accept -p udp -m udp -s %s --sport %s -j xlog_accept_lan2wan\n", toip, match_internal_port);
+         fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ip saddr %s udp sport %s counter jump xlog_accept_lan2wan\n", toip, match_internal_port);
 #endif
         }
       }
 #ifndef PORTMAPPING_2WAY_PASSTHROUGH
     if(filter_fp) {
-            fprintf(filter_fp, "-A lan2wan_forwarding_accept -m conntrack --ctstate DNAT -j xlog_accept_lan2wan\n", toip, internal_port);
+            fprintf(filter_fp, "add rule ip filter lan2wan_forwarding_accept ct status dnat counter jump xlog_accept_lan2wan\n", toip, internal_port);
     }
 #endif
 
@@ -4189,21 +4244,21 @@ static int do_wellknown_ports_forwarding(FILE *nat_fp, FILE *filter_fp)
 		 if  (privateIpCheck(toip))
 		 {
 		 	if (isWanReady) {
-	            fprintf(nat_fp, "-A prerouting_fromwan -p %s -m %s -d %s --dport %s -j DNAT --to-destination %s.%s%s\n", port_prot, port_prot, current_wan_ipaddr, port_val, lan_3_octets, toip, port_modifier);
+	            fprintf(nat_fp, " add rule ip nat prerouting_fromwan ip daddr %s %s dport %s counter dnat to %s.%s%s\n", current_wan_ipaddr, port_prot, port_val, lan_3_octets, toip, port_modifier);
     	     }
 
         	 if (!isNatRedirectionBlocked) {
-        	    fprintf(nat_fp, "-A prerouting_fromlan -p %s -m %s -d %s --dport %s -j DNAT --to-destination %s.%s%s\n", port_prot, port_prot, lan_ipaddr, port_val, lan_3_octets, toip, port_modifier);
+        	    fprintf(nat_fp, " add rule ip nat prerouting_fromlan ip daddr %s %s dport %s counter dnat to  %s.%s%s\n", lan_ipaddr, port_prot, port_val, lan_3_octets, toip, port_modifier);
 
             	if (isWanReady) {
-        	       fprintf(nat_fp, "-A prerouting_fromlan -p %s -m %s -d %s --dport %s -j DNAT --to-destination %s.%s%s\n", port_prot, port_prot, current_wan_ipaddr, port_val, lan_3_octets, toip, port_modifier);
+        	       fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s %s dport %s counter dnat to  %s.%s%s\n", current_wan_ipaddr, port_prot, port_val, lan_3_octets, toip, port_modifier);
             	}
 
-        	    fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p %s -m %s -d %s.%s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, port_prot, port_prot, lan_3_octets, toip, '\0' == toport[0] ? port_val : toport, lan_ipaddr);
+        	    fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s.%s %s dport %s counter snat to %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), lan_3_octets, toip, port_prot, '\0' == toport[0] ? port_val : toport, lan_ipaddr);
          	}
 
 		    if(filter_fp) {
-            	fprintf(filter_fp, "-A wan2lan_forwarding_accept -p %s -m %s -d %s.%s --dport %s -j xlog_accept_wan2lan\n", port_prot, port_prot, lan_3_octets, toip, '\0' == toport[0] ? port_val : toport);
+            	fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s.%s dport %s counter jump xlog_accept_wan2lan\n", lan_3_octets, toip, '\0' == toport[0] ? port_val : toport);
          	}
 		 }
       }
@@ -4335,7 +4390,7 @@ static int do_ephemeral_port_forwarding(FILE *nat_fp, FILE *filter_fp)
          if ((0 == strcmp("both", prot) || 0 == strcmp("tcp", prot)) &&  (privateIpCheck(toip)) )
 		 {
 			if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s %s %s -j DNAT --to-destination %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s %s %s counter dnat to %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
             }
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -4343,30 +4398,30 @@ static int do_ephemeral_port_forwarding(FILE *nat_fp, FILE *filter_fp)
         {
            if (IsValidIPv4Addr(mapt_ip_address))
            {
-               fprintf(nat_fp, "-A prerouting_fromwan -p tcp -m tcp -d %s %s %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_dest_port, external_ip, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat  prerouting_fromwan ip daddr %s %s %s counter dnat to %s%s\n", mapt_ip_address, external_dest_port, external_ip, toip, port_modifier);
            }
         }
 #endif
             if (!isNatRedirectionBlocked) {
                if (0 == strcmp("none", fromip)) {
-                  fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s %s %s -j DNAT --to-destination %s%s\n", lan_ipaddr, external_dest_port, external_ip, toip, port_modifier);
+                  fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s %s %s counter dnat to %s%s\n", lan_ipaddr, external_dest_port, external_ip, toip, port_modifier);
 
                   if (isNatReady) {
-                     fprintf(nat_fp, "-A prerouting_fromlan -p tcp -m tcp -d %s %s %s -j DNAT --to-destination %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s %s %s counter dnat to %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
                   }
 
-                  fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p tcp -m tcp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, dport, lan_ipaddr);
+                  fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s tcp dport %s counter snat to  %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), toip, dport, lan_ipaddr);
                }
             }
 
             if(filter_fp) {
-                fprintf(filter_fp, "-A wan2lan_forwarding_accept -p tcp -m tcp %s -d %s --dport %s -j xlog_accept_wan2lan\n", external_ip, toip, dport);
+                fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept tcp dport %s ip saddr %s ip daddr %s xlog_accept_wan2lan\n", external_ip, toip, dport);
             }
          }
          if ((0 == strcmp("both", prot) || 0 == strcmp("udp", prot)) &&  (privateIpCheck(toip)) )
 		 {
 			if (isNatReady) {
-               fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s %s %s -j DNAT --to-destination %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s %s %s counter dnat to %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
             }
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
@@ -4374,24 +4429,24 @@ static int do_ephemeral_port_forwarding(FILE *nat_fp, FILE *filter_fp)
         {
            if (IsValidIPv4Addr(mapt_ip_address))
            {
-               fprintf(nat_fp, "-A prerouting_fromwan -p udp -m udp -d %s %s %s -j DNAT --to-destination %s%s\n", mapt_ip_address, external_dest_port, external_ip, toip, port_modifier);
+               fprintf(nat_fp, "add rule ip nat prerouting_fromwan ip daddr %s %s %s counter dnat to %s%s\n", mapt_ip_address, external_dest_port, external_ip, toip, port_modifier);
            }
         }
 #endif        
             if (!isNatRedirectionBlocked) {
                if (0 == strcmp("none", fromip)) {
-                  fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s %s %s -j DNAT --to-destination %s%s\n", lan_ipaddr, external_dest_port, external_ip, toip, port_modifier);
+                  fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s %s %s counter dnat to %s%s\n", lan_ipaddr, external_dest_port, external_ip, toip, port_modifier);
 
                   if (isNatReady) {
-                     fprintf(nat_fp, "-A prerouting_fromlan -p udp -m udp -d %s %s %s -j DNAT --to-destination %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromlan ip daddr %s %s %s counter dnat to %s%s\n", natip4, external_dest_port, external_ip, toip, port_modifier);
                   }
 
-                  fprintf(nat_fp, "-A postrouting_tolan -s %s.0/%s -p udp -m udp -d %s --dport %s -j SNAT --to-source %s\n", lan_3_octets, lan_netmask, toip, dport, lan_ipaddr);
+                  fprintf(nat_fp, "add rule ip nat postrouting_tolan ip saddr %s.0/%d ip daddr %s udp dport %s counter snat to %s\n", lan_3_octets, subnet_mask_to_cidr(lan_netmask), toip, dport, lan_ipaddr);
                }
             }
 
             if(filter_fp) {
-                fprintf(filter_fp, "-A wan2lan_forwarding_accept -p udp -m udp %s -d %s --dport %s -j xlog_accept_wan2lan\n", external_ip, toip, dport);
+                fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept udp dport %s ip saddr %s ip daddr %s xlog_accept_wan2lan\n", external_ip, toip, dport);
             }
          }
       }
@@ -4465,7 +4520,7 @@ static int do_static_route_forwarding(FILE *filter_fp)
          continue;
       }
 
-       fprintf(filter_fp, "-A wan2lan_forwarding_accept -d %s/%s -j xlog_accept_wan2lan\n", dest, netmask);
+       fprintf(filter_fp, "add rule ip filter wan2lan_forwarding_accept ip daddr %s/%s counter jump xlog_accept_wan2lan\n", dest, netmask);
     }
 StaticRouteForwardDone:
            FIREWALL_DEBUG("Exiting do_static_route_forwarding\n");       
@@ -4536,48 +4591,48 @@ static int do_nonat(FILE *filter_fp)
       // if we are not doing nat, restrict wan to lan traffic per security settings
       if (strncasecmp(firewall_level, "Medium", strlen("Medium")) == 0)
       {
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 113 -j RETURN\n"); // IDENT
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 113 counter return\n"); // IDENT
 
-         fprintf(filter_fp, "-A wan2lan_nonat -p icmp --icmp-type 8 -j RETURN\n"); // ICMP PING
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat icmp type echo-request counter return\n"); // ICMP PING
 
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 1214 -j RETURN\n"); // Kazaa
-         fprintf(filter_fp, "-A wan2lan_nonat -p udp --dport 1214 -j RETURN\n"); // Kazaa
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 6881:6999 -j RETURN\n"); // Bittorrent
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 6346 -j RETURN\n"); // Gnutella
-         fprintf(filter_fp, "-A wan2lan_nonat -p udp --dport 6346 -j RETURN\n"); // Gnutella
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 49152:65534 -j RETURN\n"); // Vuze
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 1214 counter return\n"); // Kazaa
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat udp dport 1214 counter return\n"); // Kazaa
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 6881-6999 counter return\n"); // Bittorrent
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 6346 counter return\n"); // Gnutella
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat udp dport 6346 counter return\n"); // Gnutella
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 49152-65534 counter return\n"); // Vuze
       }
       else if (strncasecmp(firewall_level, "Low", strlen("Low")) == 0)
       {
-         fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 113 -j RETURN\n"); // IDENT
+         fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 113 counter return\n"); // IDENT
       }
       else
       {
          if (isHttpBlocked)
          {
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 80 -j RETURN\n"); // HTTP
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 443 -j RETURN\n"); // HTTPS
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 80 counter return\n"); // HTTP
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 443 counter return\n"); // HTTPS
          }
          if (isIdentBlocked)
          {
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 113 -j RETURN\n"); // IDENT
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 113 counter return\n"); // IDENT
          }
          if (isPingBlocked)
          {
-            fprintf(filter_fp, "-A wan2lan_nonat -p icmp --icmp-type 8 -j RETURN\n"); // ICMP PING
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat icmp type echo-request counter return\n"); // ICMP PING
          }
          if (isP2pBlocked)
          {
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 1214 -j RETURN\n"); // Kazaa
-            fprintf(filter_fp, "-A wan2lan_nonat -p udp --dport 1214 -j RETURN\n"); // Kazaa
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 6881:6999 -j RETURN\n"); // Bittorrent
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 6346 -j RETURN\n"); // Gnutella
-            fprintf(filter_fp, "-A wan2lan_nonat -p udp --dport 6346 -j RETURN\n"); // Gnutella
-            fprintf(filter_fp, "-A wan2lan_nonat -p tcp --dport 49152:65534 -j RETURN\n"); // Vuze
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 1214 counter return\n"); // Kazaa
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat udp dport 1214 counter return\n"); // Kazaa
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 6881-6999 counter return\n"); // Bittorrent
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 6346 counter return\n"); // Gnutella
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat udp dport 6346 counter return\n"); // Gnutella
+            fprintf(filter_fp, "add rule ip filter wan2lan_nonat tcp dport 49152-65534 counter return\n"); // Vuze
          }
       }
 
-      fprintf(filter_fp, "-A wan2lan_nonat -d %s/%s -j xlog_accept_wan2lan\n", lan_ipaddr, lan_netmask);
+      fprintf(filter_fp, "add rule ip filter wan2lan_nonat ip daddr %s/%d counter jump xlog_accept_wan2lan\n", lan_ipaddr,subnet_mask_to_cidr(lan_netmask));
    }
            FIREWALL_DEBUG("Exiting do_nonat\n");       
    return(0);
@@ -4733,21 +4788,21 @@ if(status_http_ert == 0){
              strcmp(tohost, "0.0.0.0") != 0) { /* 0.0.0.0 stands for disable in SA-RG-MIB */
 #if defined(SPEED_BOOST_SUPPORTED)
    if (speedboostports[0] != '\0' && (isPvDEnable)) {
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p tcp -m multiport ! --dports %s,%s,%s -j DNAT %s\n", natip4, Httpport, Httpsport, speedboostports, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s tcp dport != { %s, %s, %s } dnat %s\n", natip4, Httpport, Httpsport, speedboostports, dst_str);
 
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p udp -m multiport ! --dports %s,%s,%s -j DNAT %s\n", natip4, Httpport, Httpsport, speedboostports, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s udp dport != { %s, %s, %s } dnat %s\n", natip4, Httpport, Httpsport, speedboostports, dst_str);
    }
    else
    {
 #endif
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p tcp -m multiport ! --dports %s,%s -j DNAT %s\n", natip4, Httpport, Httpsport, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s tcp dport != { %s, %s } dnat %s\n", natip4, Httpport, Httpsport, dst_str);
             
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p udp -m multiport ! --dports %s,%s -j DNAT %s\n", natip4, Httpport, Httpsport, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s udp dport != { %s, %s } dnat %s\n", natip4, Httpport, Httpsport, dst_str);
 #if defined(SPEED_BOOST_SUPPORTED)
    }
 #endif
 #ifdef _ICMP_ON_DMZ_HOST_
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p icmp  -j DNAT %s\n", natip4, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s icmp dnat %s\n", natip4, dst_str);
 #endif
          }
 
@@ -4762,22 +4817,22 @@ if(status_http_ert == 0){
 #ifdef FEATURE_MAPT_DEBUG
                      LOG_PRINT_MAIN("Enabling DMZ(All) --- BOTH" );
 #endif
-                     fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p tcp -m multiport ! --dports %s,%s -j DNAT %s\n", mapt_ip_address, Httpport, Httpsport, dst_str);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s tcp dport != { %s, %s } dnat %s\n", mapt_ip_address, Httpport, Httpsport, dst_str);
  
-                     fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -p udp -m multiport ! --dports %s,%s -j DNAT %s\n", mapt_ip_address, Httpport, Httpsport, dst_str);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s udp dport != { %s, %s } dnat %s\n", mapt_ip_address, Httpport, Httpsport, dst_str);
                  }
              }
          }
 #endif
          /*snprintf(str, sizeof(str),
                   "-A wan2lan_dmz -d %s.%s -j xlog_accept_wan2lan", lan_3_octets, tohost);*/
-         fprintf(filter_fp, "-A wan2lan_dmz -d %s -j xlog_accept_wan2lan\n", tohost);
-         fprintf(filter_fp, "-A lan2wan_dmz_accept -s %s -j xlog_accept_wan2lan\n", tohost);
+         fprintf(filter_fp, "add rule ip filter wan2lan_dmz ip daddr %s counter jump xlog_accept_wan2lan\n", tohost);
+         fprintf(filter_fp, "add rule ip filter lan2wan_dmz_accept ip saddr %s counter jump xlog_accept_wan2lan\n", tohost);
 
          break;
       case(1):
          if (isNatReady) {
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --src %s --dst %s -j DNAT %s\n", src_str, natip4, dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip saddr %s ip daddr %s dnat %s\n", src_str, natip4, dst_str);
          }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
          else
@@ -4790,21 +4845,21 @@ if(status_http_ert == 0){
 #ifdef FEATURE_MAPT_DEBUG
                      LOG_PRINT_MAIN("Enabling DMZ --- IP" );
 #endif
-                     fprintf(nat_fp, "-A prerouting_fromwan_todmz --src %s --dst %s -j DNAT %s\n", src_str, mapt_ip_address, dst_str);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip saddr %s ip daddr %s dnat %s\n", src_str, mapt_ip_address, dst_str);
                  }
              }
          }
 #endif
          /*snprintf(str, sizeof(str),
                   "-A wan2lan_dmz -s %s -d %s.%s -j xlog_accept_wan2lan", src_str, lan_3_octets, tohost);*/
-         fprintf(filter_fp, "-A wan2lan_dmz -s %s -d %s -j xlog_accept_wan2lan\n", src_str, tohost);
+         fprintf(filter_fp, "add rule ip filter wan2lan_dmz ip saddr %s ip daddr %s counter jump xlog_accept_wan2lan\n", src_str, tohost);
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-         fprintf(filter_fp, "-A lan2wan_dmz_accept -d %s -s %s -j xlog_accept_lan2wan\n", src_str, tohost);
+         fprintf(filter_fp, "add rule ip filter lan2wan_dmz_accept ip saddr %s ip daddr %s counter jump xlog_accept_lan2wan\n", src_str, tohost);
 #endif
          break;
       case(2):
          if (isNatReady) {
-            fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -m iprange --src-range %s -j DNAT %s\n", natip4, src_str,  dst_str);
+            fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s ip saddr %s dnat %s\n", natip4, src_str,  dst_str);
          }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
          else
@@ -4817,7 +4872,7 @@ if(status_http_ert == 0){
 #ifdef FEATURE_MAPT_DEBUG
                      LOG_PRINT_MAIN("Enabling DMZ --- Range" );
 #endif
-                     fprintf(nat_fp, "-A prerouting_fromwan_todmz --dst %s -m iprange --src-range %s -j DNAT %s\n", mapt_ip_address, src_str,  dst_str);
+                     fprintf(nat_fp, "add rule ip nat prerouting_fromwan_todmz ip daddr %s ip saddr %s dnat %s\n", mapt_ip_address, src_str,  dst_str);
                  }
              }
          }
@@ -4825,10 +4880,10 @@ if(status_http_ert == 0){
  
          /*snprintf(str, sizeof(str),
                   "-A wan2lan_dmz -m iprange --src-range %s -d %s.%s -j xlog_accept_wan2lan", src_str, lan_3_octets, tohost);*/
-         fprintf(filter_fp, "-A wan2lan_dmz -m iprange --src-range %s -d %s -j xlog_accept_wan2lan\n", src_str, tohost);
+         fprintf(filter_fp, "add rule ip filter wan2lan_dmz ip daddr %s ip saddr %s counter jump xlog_accept_wan2lan\n", src_str, tohost);
 
 #ifdef PORTMAPPING_2WAY_PASSTHROUGH
-         fprintf(filter_fp, "-A lan2wan_dmz_accept -m iprange --dst-range %s -s %s -j xlog_accept_lan2wan\n", src_str, tohost);
+         fprintf(filter_fp, "add rule ip filter lan2wan_dmz_accept ip saddr %s ip daddr %s counter jump xlog_accept_lan2wan\n", src_str, tohost);
 #endif
          break;
       default:
@@ -4912,7 +4967,7 @@ static int write_qos_classification_statement (FILE *fp, FILE *qos_fp, char *nam
 
       char subst[MAX_QUERY];
       char subst2[MAX_QUERY];
-      fprintf(fp, "-A %s %s -j DSCP --set-dscp-class %s\n", subst_hook, make_substitutions(match,subst,sizeof(subst)), make_substitutions(class, subst2,sizeof(subst2)));
+      fprintf(fp, "add rule ip filter %s %s dscp set %s\n", subst_hook, make_substitutions(match,subst,sizeof(subst)), make_substitutions(class, subst2,sizeof(subst2)));
    }
            FIREWALL_DEBUG("Exiting write_qos_classification_statement\n");       
    return(0); 
@@ -5066,11 +5121,11 @@ QoSUserDefinedPolicies:
          char rule[350];
          char subst[MAX_QUERY];
          if (0 == proto || 1 == proto) {
-            snprintf(rule, sizeof(rule), "-A prerouting_qos -p tcp -m tcp --dport %s:%s -j DSCP --set-dscp-class %s", sdport, edport, class);
+            snprintf(rule, sizeof(rule), "add rule ip mangle prerouting_qos tcp dport %s-%s dscp set %s", sdport, edport, class);
             fprintf(fp, "%s\n", make_substitutions(rule, subst, sizeof(subst)));
          }
          if (0 == proto || 2 == proto) {
-            snprintf(rule, sizeof(rule), "-A prerouting_qos -p udp -m udp --dport %s:%s -j DSCP --set-dscp-class %s", sdport, edport, class);
+            snprintf(rule, sizeof(rule), "add rule ip mangle prerouting_qos udp dport %s-%s dscp set %s", sdport, edport, class);
             fprintf(fp, "%s\n", make_substitutions(rule, subst, sizeof(subst)));
          }
       }
@@ -5165,7 +5220,7 @@ QoSMacAddrs:
             break;
          } else {
             char subst[MAX_QUERY];
-            fprintf(fp, "-A prerouting_qos -m mac --mac-source %s -j DSCP --set-dscp-class %s\n", mac, make_substitutions(class, subst, sizeof(subst)));
+            fprintf(fp, "add rule ip prerouting_qos ether ip saddr %s dscp set %s\n", mac, make_substitutions(class, subst, sizeof(subst)));
         }
       }
    }
@@ -5206,7 +5261,7 @@ QoSVoiceDevices:
             break;
          } else {
             char subst[MAX_QUERY];
-            fprintf(fp, "-A prerouting_qos -m mac --mac-source %s -j DSCP --set-dscp-class %s\n", mac, make_substitutions(class, subst, sizeof(subst)));
+            fprintf(fp, "add rule ip prerouting_qos ether ip saddr %s dscp set %s\n", mac, make_substitutions(class, subst, sizeof(subst)));
         }
       }
    }
@@ -5293,7 +5348,7 @@ static int do_raw_table_staticip(FILE *raw_fp)
 	if (((0 < StaticIPSubnetNum) && (isNatEnabled == 1)) || ((0 < StaticIPSubnetNum) && (isNatEnabled == 2))){
 	if ((0 != strcmp("0.0.0.0", natip4)) || (0 != strcmp("", natip4)))
 	{
-       	   fprintf(raw_fp, "-A PREROUTING -d %s -j ACCEPT \n ", natip4);
+       	   fprintf(raw_fp, "add rule ip raw PREROUTING ip daddr %s counter accept\n ", natip4);
 	}
 	}
 
@@ -5304,7 +5359,7 @@ static int do_raw_table_staticip(FILE *raw_fp)
 	if ((0 != strcmp("0.0.0.0", StaticClientIP[i].ip)) || (0 != strcmp("", StaticClientIP[i].ip)))
 	{
            fprintf(stderr, "do_raw_table_staticip: 1-to-1 NAT Configured Static IP= %s ...!!\n",StaticClientIP[i].ip);
-           fprintf(raw_fp, "-A PREROUTING -d %s -j ACCEPT \n ", StaticClientIP[i].ip);
+           fprintf(raw_fp, "add rule ip raw PREROUTING ip daddr %s counter accept \n ", StaticClientIP[i].ip);
            fprintf(stderr, "do_raw_table_staticip: 1-to-1 NAT Config rule = -A PREROUTING -d %s -j ACCEPT  ...!!\n",StaticClientIP[i].ip);
 	}
  	}
@@ -5312,7 +5367,7 @@ static int do_raw_table_staticip(FILE *raw_fp)
 	for(i = 0; i < StaticIPSubnetNum ;i++ ){
 	if ((0 != strcmp("0.0.0.0", StaticIPSubnet[i].mask)) || (0 != strcmp("", StaticIPSubnet[i].mask)))
 	{
-	   fprintf(raw_fp, "-A PREROUTING -d %s/%s -j CT --notrack \n ", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
+	   fprintf(raw_fp, "add rule ip raw PREROUTING ip daddr %s/%s counter ct state new notrack \n ", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
 	   /*fprintf(raw_fp, "-A PREROUTING -s %s/%s -j CT --notrack \n ", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);*/
 	}
 	}
@@ -5344,10 +5399,10 @@ static int do_wan_nat_lan_clients(FILE *fp)
   //do not do SNAT on public ip
   int i;
   for(i = 0; i < StaticIPSubnetNum ;i++ ){
-    fprintf(fp, "-A postrouting_towan -s %s/%s -j RETURN\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
+    fprintf(fp, "add rule ip filter postrouting_towan ip saddr %s/%s counter return\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
   }
   //do not do SNAT if packet is come from erouter0
-  fprintf(fp, "-A postrouting_towan -s %s -j RETURN\n", current_wan_ipaddr); 
+  fprintf(fp, "add rule ip filter postrouting_towan ip saddr %s  counter return\n", current_wan_ipaddr); 
 #endif 
 #if defined(_ENABLE_EPON_SUPPORT_)
   if (isBridgeMode) {// Dont NAT network devices that are part of erouter0    
@@ -5360,8 +5415,8 @@ static int do_wan_nat_lan_clients(FILE *fp)
             strcmp(dp->d_name, ".") == 0) {
           continue;
         }
-        fprintf(fp, "-A postrouting_towan -m physdev --physdev-in %s -j RETURN\n", dp->d_name);
-        fprintf(fp, "-A postrouting_towan -m physdev --physdev-out %s -j RETURN\n", dp->d_name);
+        fprintf(fp, "add rule ip filter postrouting_towan iifname %s return\n", dp->d_name);
+        fprintf(fp, "add rule ip filter postrouting_towan oifname %s return\n", dp->d_name);
       }
       closedir(dirp);
     }
@@ -5379,9 +5434,9 @@ static int do_wan_nat_lan_clients(FILE *fp)
 #endif //FEATURE_MAPT
      if(!IS_EMPTY_STRING(natip4))
      {
-         fprintf(fp, "-A postrouting_towan -s 10.0.0.0/8 -j SNAT --to-source %s\n", natip4);
-         fprintf(fp, "-A postrouting_towan -s 192.168.0.0/16 -j SNAT --to-source %s\n", natip4);
-         fprintf(fp, "-A postrouting_towan -s 172.16.0.0/12 -j SNAT --to-source %s\n", natip4);
+         fprintf(fp, "add rule ip nat postrouting_towan ip saddr 10.0.0.0/8 counter snat to %s\n", natip4);
+         fprintf(fp, "add rule ip nat postrouting_towan ip saddr 192.168.0.0/16 counter snat to %s\n", natip4);
+         fprintf(fp, "add rule ip nat postrouting_towan ip saddr 172.16.0.0/12 counter snat to %s\n", natip4);
 
 #if defined (WIFI_MANAGE_SUPPORTED)
 #define BUFF_LEN_64 64
@@ -5401,7 +5456,7 @@ static int do_wan_nat_lan_clients(FILE *fp)
                  if ('\0' != aV4Addr[0])
                  {
                      snprintf(aParamName, sizeof(aParamName), "%s/24", aV4Addr);
-                     fprintf(fp, "-A postrouting_towan -s %s -j SNAT --to-source %s\n", aParamName, natip4);
+                     fprintf(fp, "add rule ip filter postrouting_towan ip saddr %s counter snat to %s\n", aParamName, natip4);
                  }
              }
          }
@@ -5415,9 +5470,9 @@ static int do_wan_nat_lan_clients(FILE *fp)
      {
 #endif
       #ifdef RDKB_EXTENDER_ENABLED
-         fprintf(fp, "-A postrouting_towan -j MASQUERADE\n");
+         fprintf(fp, "add rule ip nat postrouting_towan counter masquerade\n");
       #else
-	     fprintf(fp, "-A postrouting_towan  -j SNAT --to-source %s\n", natip4);
+	     fprintf(fp, "add rule ip nat postrouting_towan counter snat to  %s\n", natip4);
       #endif
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
      }
@@ -5427,7 +5482,7 @@ static int do_wan_nat_lan_clients(FILE *fp)
   // fprintf(fp, "%s\n", str);
   
    if (isCacheActive) {
-      fprintf(fp, "-A PREROUTING -i %s -p tcp --dport 80 -j DNAT --to %s:%s\n", lan_ifname, lan_ipaddr, "3128");
+      fprintf(fp, "add rule ip nat PREROUTING iifname %s tcp dport 80 counter dnat to %s:%s\n", lan_ifname, lan_ipaddr, "3128");
    }
            FIREWALL_DEBUG("Exiting do_wan_nat_lan_clients\n");       
    return(0);
@@ -5474,7 +5529,7 @@ static int do_multinet_lan2self_attack (FILE *filter_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
 
-        fprintf(filter_fp, "-A lanattack -s %s -d %s -j xlog_drop_lanattack\n", net_resp, net_resp);
+        fprintf(filter_fp, "add rule ip filter lanattack ip saddr %s ip daddr %s counter jump xlog_drop_lanattack\n", net_resp, net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -5500,15 +5555,15 @@ static int do_lan2self_attack(FILE *fp)
    /* LAND ATTACK */
 // TODO: Add for each lan ip
            FIREWALL_DEBUG("Entering do_lan2self_attack\n");       
-   fprintf(fp, "-A lanattack -s %s -d %s -j xlog_drop_lanattack\n", lan_ipaddr, lan_ipaddr);
+   fprintf(fp, "add rule ip filter lanattack ip saddr %s ip daddr %s counter jump xlog_drop_lanattack\n", lan_ipaddr, lan_ipaddr);
 
 #if defined (MULTILAN_FEATURE)
    do_multinet_lan2self_attack(fp);
 #endif
 
-   fprintf(fp, "-A lanattack -s 127.0.0.1 -j xlog_drop_lanattack\n");
+   fprintf(fp, "add rule ip filter lanattack ip saddr 127.0.0.1 counter jump xlog_drop_lanattack\n");
 
-   fprintf(fp, "-A lanattack -d 127.0.0.1 -j xlog_drop_lanattack\n");
+   fprintf(fp, "add rule ip filter lanattack ip daddr 127.0.0.1 counter jump xlog_drop_lanattack\n");
            FIREWALL_DEBUG("Exiting do_lan2self_attack\n");       
    return(0);
 }
@@ -5529,17 +5584,17 @@ static int lan_telnet_ssh(FILE *fp, int family)
 
        if(family == AF_INET6) {
            if(!isBridgeMode) //brlan0 exists
-               fprintf(fp, "-A %s -i %s -p tcp --dport 23 -j DROP\n", "INPUT", lan_ifname);
+               fprintf(fp, "add rule ip filter %s iifname %s tcp dport 23 counter drop\n", "INPUT", lan_ifname);
 
-           fprintf(fp, "-A %s -i %s -p tcp --dport 23 -j DROP\n", "INPUT", cmdiag_ifname); //lan0 always exist
+           fprintf(fp, "add rule ip filter %s iifname %s tcp dport 23 counter drop\n", "INPUT", cmdiag_ifname); //lan0 always exist
        }
        else {
-           fprintf(fp, "-A %s -p tcp --dport 23 -j DROP\n", "lan2self_mgmt");
+           fprintf(fp, "add rule ip filter lan2self_mgmt tcp dport 23 counter drop\n");
        }
 
    }
    else if(family == AF_INET && isFirewallEnabled && !isBridgeMode && isWanServiceReady){ //only valid in router mode when wan is ready
-       fprintf(fp, "-I %s -i %s -p tcp --dport 23 -j ACCEPT\n", "general_input", cmdiag_ifname);
+       fprintf(fp, "insert rule ip filter %s iifname %s tcp dport 23 counter accept\n", "general_input", cmdiag_ifname);
    }
 
    //ssh access control for lan side
@@ -5549,12 +5604,12 @@ static int lan_telnet_ssh(FILE *fp, int family)
 
        if(family == AF_INET6) {
            if(!isBridgeMode) //brlan0 exists
-               fprintf(fp, "-A %s -i %s -p tcp --dport 22 -j DROP\n", "INPUT", lan_ifname);
+               fprintf(fp, "add rule ip filter %s iifname %s tcp dport 22 counter drop\n", "INPUT", lan_ifname);
 
-           fprintf(fp, "-A %s -i %s -p tcp --dport 22 -j DROP\n", "INPUT", cmdiag_ifname); //lan0 always exist
+           fprintf(fp, "add rule ip filter %s iifname %s tcp dport 22 counter drop\n", "INPUT", cmdiag_ifname); //lan0 always exist
        }
        else {
-           fprintf(fp, "-A %s -p tcp --dport 22 -j DROP\n", "lan2self_mgmt");
+           fprintf(fp, "add rule ip filter lan2self_mgmt tcp dport 22 counter drop\n");
        }
    }
 #ifdef _HUB4_PRODUCT_REQ_
@@ -5563,23 +5618,23 @@ static int lan_telnet_ssh(FILE *fp, int family)
        if (!isProdImage) {
            if(family == AF_INET6) {
                if(!isBridgeMode) //brlan0 exists
-                   fprintf(fp, "-I %s -i %s -p tcp --dport 22 -j ACCEPT\n", "INPUT", lan_ifname);
+                   fprintf(fp, "insert rule ip filter %s iifname %s tcp dport 22 counter accept\n", "INPUT", lan_ifname);
                }
            else {
-               fprintf(fp, "-I %s -i %s -p tcp --dport 22 -j ACCEPT\n", "INPUT", lan_ifname);
-               fprintf(fp, "-I %s -p tcp --dport 22 -j ACCEPT\n", "lan2self_mgmt");
+               fprintf(fp, "insert rule ip filter %s iifname %s tcp dport 22 counter accept\n", "INPUT", lan_ifname);
+               fprintf(fp, "insert rule ip filter %s tcp dport 22 counter accept\n", "lan2self_mgmt");
            }
        }
        else //Drop SSH connection for PROD images.
        {
            if(family == AF_INET6) {
                if(!isBridgeMode) //brlan0 exists
-                   fprintf(fp, "-A %s -i %s -p tcp --dport 22 -j DROP\n", "INPUT", lan_ifname);
+                   fprintf(fp, "add rule ip filter %s iifname %s tcp dport 22 counter drop\n", "INPUT", lan_ifname);
 
-               fprintf(fp, "-A %s -i %s -p tcp --dport 22 -j DROP\n", "INPUT", cmdiag_ifname); //lan0 always exist
+               fprintf(fp, "add rule ip filter %s iifname %s tcp dport 22 counter drop\n", "INPUT", cmdiag_ifname); //lan0 always exist
            }
            else {
-               fprintf(fp, "-A %s -p tcp --dport 22 -j DROP\n", "lan2self_mgmt");
+               fprintf(fp, "add rule ip filter lan2self_mgmt tcp dport 22 counter drop\n");
            }
 
        }
@@ -5605,7 +5660,7 @@ static int do_lan2self_by_wanip6(FILE *filter_fp)
            FIREWALL_DEBUG("Entering do_lan2self_by_wanip6\n");     
     int i;
     for(i = 0; i < ecm_wan_ipv6_num; i++){
-        fprintf(filter_fp, "-A INPUT -i %s -d %s -p tcp --match multiport --dports 23,22,80,443,161 -j LOG_INPUT_DROP\n", lan_ifname, ecm_wan_ipv6[i]);
+        fprintf(filter_fp, "add rule ip6 filter INPUT iifname %s meta l4proto tcp ip6 daddr %s tcp dport { 23,22,80,443,161} counter jump LOG_INPUT_DROP\n", lan_ifname, ecm_wan_ipv6[i]);
     }
     FIREWALL_DEBUG("Exiting do_lan2self_by_wanip6\n");
     return 0;
@@ -5631,7 +5686,7 @@ static int do_multinet_lan2self_by_wanip (FILE *filter_fp)
     char primary_inst[MAX_QUERY];
 
     // First skip packets destined to primary LAN instance
-    fprintf(filter_fp, "-A lan2self_by_wanip -s %s/%s -d %s -j RETURN\n", lan_ipaddr, lan_netmask, lan_ipaddr);
+    fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/%d ip daddr %s counter return\n", lan_ipaddr, subnet_mask_to_cidr(lan_netmask), lan_ipaddr);
 
     inst_resp[0] = 0;
     sysevent_get(sysevent_fd, sysevent_token, "ipv4-instances", inst_resp, sizeof(inst_resp));
@@ -5659,7 +5714,7 @@ static int do_multinet_lan2self_by_wanip (FILE *filter_fp)
         net_subnet[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_subnet, sizeof(net_subnet));
 
-        fprintf(filter_fp, "-A lan2self_by_wanip -s %s/%s -d %s -j RETURN\n", net_resp, net_subnet, net_resp);
+        fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/%s ip daddr %s counter return\n", net_resp, net_subnet, net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -5681,18 +5736,18 @@ static int do_lan2self_by_wanip(FILE *filter_fp, int family)
    do_multinet_lan2self_by_wanip(filter_fp);
 #endif
 
-   fprintf(filter_fp, "-A lan2self_by_wanip -d %s -j RETURN\n", current_wan_ipaddr); //eRouter address doesn't have any restrictions
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip daddr %s counter return\n", current_wan_ipaddr); //eRouter address doesn't have any restrictions
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
    if(isWanStaticIPReady){
          int i;
 //       fprintf(filter_fp, "-A lan2self_by_wanip -d %s -j RETURN \n", current_wan_static_ipaddr); //true static ip doesn't have any restrictions
          for(i = 0; i < StaticIPSubnetNum ;i++ )
-            fprintf(filter_fp, "-A lan2self_by_wanip -d %s -j RETURN \n", StaticIPSubnet[i].ip); //true static ip doesn't have any restrictions
+            fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip daddr %s counter return\n", StaticIPSubnet[i].ip); //true static ip doesn't have any restrictions
    }
 #endif
    //Setting wan_mgmt_httpport/httpsport to 12368 will block ATOM dbus connection. Add exception to avoid this situation.
    // TODO: REMOVE THIS EXCEPTION SINCE DBUS WILL BE ON PRIVATE NETWORK
-   fprintf(filter_fp, "-A lan2self_by_wanip -s 192.168.100.3 -d 192.168.100.1 -j RETURN\n");
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr 192.168.100.3 ip daddr 192.168.100.1 counter return\n");
 
    rc = syscfg_get(NULL, "mgmt_wan_httpport", httpport, sizeof(httpport));
 #if defined(CONFIG_CCSP_WAN_MGMT_PORT)
@@ -5704,30 +5759,30 @@ static int do_lan2self_by_wanip(FILE *filter_fp, int family)
    }
 #endif
    //>>zqiu 
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 192.168.101.1/32 -j xlog_drop_lan2self\n", lan_ipaddr);
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 169.254.101.1/32 -j xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 192.168.101.1 counter jump xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 169.254.101.1 counter jump xlog_drop_lan2self\n", lan_ipaddr);
    //<<
 #if defined(_WNXL11BWL_PRODUCT_REQ_) 
    fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 169.254.70.254/32 -j xlog_drop_lan2self\n", lan_ipaddr);
    fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 169.254.71.254/32 -j xlog_drop_lan2self\n", lan_ipaddr);
 #else
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 169.254.0.254/32 -j xlog_drop_lan2self\n", lan_ipaddr);
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 169.254.1.254/32 -j xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 169.254.0.254 counter jump xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 169.254.1.254 counter jump xlog_drop_lan2self\n", lan_ipaddr);
 #endif
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 172.16.12.1/32 -j xlog_drop_lan2self\n", lan_ipaddr);
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 192.168.106.1/32 -j xlog_drop_lan2self\n", lan_ipaddr);
-   fprintf(filter_fp, "-A lan2self_by_wanip -s %s/24 -d 192.168.251.1/32 -j xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 172.16.12.1 counter jump xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 192.168.106.1 counter jump xlog_drop_lan2self\n", lan_ipaddr);
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip saddr %s/24 ip daddr 192.168.251.1 counter jump xlog_drop_lan2self\n", lan_ipaddr);
 
    if (rc == 0 && httpport[0] != '\0' && atoi(httpport) != 80 && (atoi(httpport) >= 0 && atoi(httpport) <= 65535 ))
-       fprintf(filter_fp, "-A lan2self_by_wanip -p tcp --dport %s -j xlog_drop_lan2self\n", httpport); //GUI on mgmt_wan port
+       fprintf(filter_fp, "add rule ip filter lan2self_by_wanip tcp dport %s counter jump xlog_drop_lan2self\n", httpport); //GUI on mgmt_wan port
 
    rc = syscfg_get(NULL, "mgmt_wan_httpsport", httpsport, sizeof(httpsport));
    if (rc == 0 && httpsport[0] != '\0' && atoi(httpsport) != 443 && (atoi(httpsport) >= 0 && atoi(httpsport) <= 65535 ))
-       fprintf(filter_fp, "-A lan2self_by_wanip -p tcp --dport %s -j xlog_drop_lan2self\n", httpsport); //GUI on mgmt_wan port
+       fprintf(filter_fp, "add rule ip filter lan2self_by_wanip tcp dport %s counter jump xlog_drop_lan2self\n", httpsport); //GUI on mgmt_wan port
 
-   fprintf(filter_fp, "-A lan2self_by_wanip -p tcp -m multiport --dports 80,443 -j xlog_drop_lan2self\n"); //GUI on standard ports
-   fprintf(filter_fp, "-A lan2self_by_wanip -p udp --dport 161 -j xlog_drop_lan2self\n"); //SNMP
-   fprintf(filter_fp, "-A lan2self_by_wanip -p icmp --icmp-type 8 -j xlog_drop_lan2self\n"); // ICMP PING request
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip ip protocol tcp tcp dport { 80,443} counter jump xlog_drop_lan2self\n"); //GUI on standard ports
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip udp dport 161 counter jump xlog_drop_lan2self\n"); //SNMP
+   fprintf(filter_fp, "add rule ip filter lan2self_by_wanip icmp type echo-request counter jump xlog_drop_lan2self\n"); // ICMP PING request
    FIREWALL_DEBUG("Exiting do_lan2self_by_wanip\n");
    return 0;
 }
@@ -5745,7 +5800,7 @@ static void do_lan2wan_staticip(FILE *filter_fp){
            FIREWALL_DEBUG("Entering do_lan2wan_staticip\n");     
     if(isWanStaticIPReady && isFWTS_enable ){
         for(i = 0; i < StaticIPSubnetNum; i++){
-            fprintf(filter_fp, "-A lan2wan_staticip -s %s/%s -j ACCEPT\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
+            fprintf(filter_fp, "add rule ip filter lan2wan_staticip ip saddr %s/%s counter accept\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
         }
     }
            FIREWALL_DEBUG("Exiting do_lan2wan_staticip\n");     
@@ -5760,9 +5815,9 @@ void lan_http_access(FILE *fp) {
     if (0 == sysevent_get(sysevent_fd, sysevent_token, "lan_ip_webaccess", lan_ip_webaccess, sizeof(lan_ip_webaccess))) {
        if(lan_ip_webaccess[0]!='\0' && strcmp(lan_ip_webaccess, "0")==0) {          
            if(!isBridgeMode) //brlan0 exists
-               fprintf(fp, "-A %s -i %s -p tcp --dport %s -j xlog_drop_lan2self\n", "lan2self_mgmt", lan_ifname, reserved_mgmt_port);
+               fprintf(fp, " add rule ip filter %s iifname %s tcp dport %s counter jump xlog_drop_lan2self\n", "lan2self_mgmt", lan_ifname, reserved_mgmt_port);
 
-           fprintf(fp, "-A %s -i %s -p tcp --dport %s -j xlog_drop_lan2self\n", "lan2self_mgmt", cmdiag_ifname, reserved_mgmt_port); //lan0 always exist
+           fprintf(fp, " add rule ip filter %s iifname %s tcp dport %s counter jump xlog_drop_lan2self\n", "lan2self_mgmt", cmdiag_ifname, reserved_mgmt_port); //lan0 always exist
        }
    } 
            FIREWALL_DEBUG("Exiting lan_http_access\n");     
@@ -5793,7 +5848,7 @@ static int do_lan2self_mgmt(FILE *fp)
             next_token = token_get(q, ' ');
             if ( 0 != strcmp(q, "") ) {
                 /* TODO: is this used / accurate? */
-               fprintf(fp, "-A lan2self_mgmt -p tcp  -m tcp --dport %s -m physdev --physdev-in %s -j DROP\n",  reserved_mgmt_port, q);
+               fprintf(fp, "add rule ip filter lan2self_mgmt tcp dport %s physdev in %s drop\n",  reserved_mgmt_port, q);
 
             }
             q = next_token;
@@ -5878,8 +5933,8 @@ static int do_multinet_wan2self_attack (FILE *filter_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
 
-        fprintf(filter_fp, "-A wanattack -s %s -j xlog_drop_wanattack\n", net_resp);
-        fprintf(filter_fp, "-A wanattack -d %s -j xlog_drop_wanattack\n", net_resp);
+        fprintf(filter_fp, " add rule ip filter wanattack ip saddr %s jump xlog_drop_wanattack\n", net_resp);
+        fprintf(filter_fp, "add rule ip filter wanattack ip daddr %s jump xlog_drop_wanattack\n", net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -5913,14 +5968,15 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
       return(0);
    }
 
-   char *logRateLimit = "-m limit --limit 6/h --limit-burst 1";
+//   char *logRateLimit = "-m limit --limit 6/h --limit-burst 1";
         // FIREWALL_DEBUG("Entering do_wan2self_attack\n");     
    /*
     * Log probable DoS attack
     */
    //Smurf attack, actually the below rules are to prevent us from being the middle-man host
 #if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
-   fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\" --log-level 7\n", logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack icmp type address-mask-request limit rate %s/minute burst 1 packets counter log prefix \"DoS Attack - Smurf Attack\" level 7\n", logRateLimit);
+
 #elif defined(_PROPOSED_BUG_FIX_)
    if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
    {
@@ -5931,13 +5987,15 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    	fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined(_PLATFORM_TURRIS_)
-   fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\"\n", logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack icmp type address-mask-request limit rate 6/hour burst 1 packets counter log prefix \"DoS Attack - Smurf Attack\"\n");
+
 #elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - Smurf Attack\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request -j xlog_drop_wanattack\n");
+   fprintf(fp, "add rule ip filter wanattack icmp type address-mask-request counter jump xlog_drop_wanattack\n");
+
 #if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
@@ -5950,16 +6008,17 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    	fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined(_PLATFORM_TURRIS_)
-   fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\"\n", logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack icmp type timestamp-request limit rate 6/hour burst 1 packets counter log prefix \"DoS Attack - Smurf Attack\"\n");
+
 #elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - Smurf Attack\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request -j xlog_drop_wanattack\n");
+   fprintf(fp, "add rule ip filter wanattack icmp type timestamp-request counter jump xlog_drop_wanattack\n");
 
    //ICMP Flooding. Mark traffic bit rate > 5/s as attack and limit 6 log entries per hour
-   fprintf(fp, "-A wanattack -p icmp -m limit --limit 5/s --limit-burst 10 -j RETURN\n"); //stop traveling the rest of the wanattack chain
+   fprintf(fp, "add rule ip filter wanattack ip protocol icmp limit rate 5/second burst 10 packets counter return\n"); //stop traveling the rest of the wanattack chain
 #if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p icmp %s -j LOG --log-prefix \"DoS Attack - ICMP Flooding\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
@@ -5972,16 +6031,18 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    	fprintf(fp, "-A wanattack -p icmp %s -j ULOG --ulog-prefix \"DoS Attack - ICMP Flooding\" --ulog-cprange 50\n", logRateLimit);
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
-   fprintf(fp, "-A wanattack -p icmp %s -j LOG --log-prefix \"DoS Attack - ICMP Flooding\" \n", logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack ip protocol icmp limit rate 6/hour burst 1 packets counter log prefix \"DoS Attack - ICMP Flooding\"\n");
 #elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
    fprintf(fp, "-A wanattack -p icmp %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - ICMP Flooding\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp %s -j ULOG --ulog-prefix \"DoS Attack - ICMP Flooding\" --ulog-cprange 50\n", logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(fp, "-A wanattack -p icmp -j xlog_drop_wanattack\n");
+   fprintf(fp, "add rule ip filter wanattack ip protocol icmp counter jump xlog_drop_wanattack\n");
+
 
    //TCP SYN Flooding
-   fprintf(fp, "-A wanattack -p tcp --syn -m limit --limit 10/s --limit-burst 20 -j RETURN\n");
+   fprintf(fp, "add rule ip filter wanattack tcp flags & (fin|syn|rst|ack) == syn limit rate 10/second burst 20 packets counter return\n");
+
 #if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p tcp --syn %s -j LOG --log-prefix \"DoS Attack - TCP SYN Flooding\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
@@ -5994,18 +6055,19 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    	fprintf(fp, "-A wanattack -p tcp --syn %s -j ULOG --ulog-prefix \"DoS Attack - TCP SYN Flooding\" --ulog-cprange 50\n", logRateLimit);
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
-   fprintf(fp, "-A wanattack -p tcp --syn %s -j LOG --log-prefix \"DoS Attack - TCP SYN Flooding\" \n", logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack tcp flags & (fin|syn|rst|ack) == syn limit rate 6/hour burst 1 packets counter log prefix \"DoS Attack - TCP SYN Flooding\"\n");
+
 #elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
    fprintf(fp, "-A wanattack -p tcp --syn %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - TCP SYN Flooding\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p tcp --syn %s -j ULOG --ulog-prefix \"DoS Attack - TCP SYN Flooding\" --ulog-cprange 50\n", logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(fp, "-A wanattack -p tcp --syn -j xlog_drop_wanattack\n");
+   fprintf(fp, "add rule ip filter wanattack tcp flags & (fin|syn|rst|ack) == syn counter jump xlog_drop_wanattack\n");
 
    //LAND Aattack - sending a spoofed TCP SYN pkt with the target host's IP address to an open port as both source and destination
    if(isWanReady) {
        /* Allow multicast packet through */
-       fprintf(fp, "-A wanattack -p udp -s %s -d 224.0.0.0/8 -j RETURN\n", wan_ip);
+       fprintf(fp, "add rule ip filter wanattack ip protocol udp ip saddr %s ip daddr 224.0.0.0/8 counter return\n", wan_ip);
 #if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
        fprintf(fp, "-A wanattack -s %s %s -j LOG --log-prefix \"DoS Attack - LAND Attack\" --log-level 7\n", wan_ip, logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
@@ -6018,22 +6080,22 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
        	fprintf(fp, "-A wanattack -s %s %s -j ULOG --ulog-prefix \"DoS Attack - LAND Attack\" --ulog-cprange 50\n", wan_ip, logRateLimit);
        }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
-   fprintf(fp, "-A wanattack -s %s %s -j LOG --log-prefix \"DoS Attack - LAND Attack\" \n", wan_ip, logRateLimit);
+   fprintf(fp, "add rule ip filter wanattack ip saddr %s limit rate 6/hour burst 1 packets counter log prefix \"DoS Attack - LAND Attack\"\n", wan_ip);
 #elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
        fprintf(fp, "-A wanattack -s %s %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - LAND Attack\" --nflog-size 50\n", wan_ip, logRateLimit);
 #else
        fprintf(fp, "-A wanattack -s %s %s -j ULOG --ulog-prefix \"DoS Attack - LAND Attack\" --ulog-cprange 50\n", wan_ip, logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
-       fprintf(fp, "-A wanattack -s %s -j xlog_drop_wanattack\n", wan_ip);
+       fprintf(fp, "add rule ip filter wanattack ip saddr %s counter jump xlog_drop_wanattack\n", wan_ip);
    }
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
    else
    {
        if (IsValidIPv4Addr(mapt_ip_address))
        {
-           fprintf(fp, "-A wanattack -p udp -s %s -d 224.0.0.0/8 -j RETURN\n", mapt_ip_address);
-           fprintf(fp, "-A wanattack -s %s %s -j LOG --log-prefix \"DoS Attack - LAND Attack\" --log-level 7\n", mapt_ip_address, logRateLimit);
-           fprintf(fp, "-A wanattack -s %s -j xlog_drop_wanattack\n", mapt_ip_address);
+           fprintf(fp, "add rule ip filter wanattack ip protocol udp ip saddr %s ip daddr 224.0.0.0/8 counter return\n", mapt_ip_address);
+           fprintf(fp, "add rule ip filter wanattack ip saddr %s limit rate %s burst 1 packets counter log prefix \"DoS Attack - LAND Attack\"\n", mapt_ip_address, logRateLimit);
+           fprintf(fp, "add rule ip filter wanattack ip saddr %s counter jump xlog_drop_wanattack\n", mapt_ip_address);
        }
    }
 #endif
@@ -6042,31 +6104,31 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
     * Reject packets from RFC1918 class networks (i.e., spoofed)
     */
    if (isRFC1918Blocked) {
-      fprintf(fp, "-A wanattack -s 10.0.0.0/8 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 10.0.0.0/8 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 169.254.0.0/16 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 169.254.0.0/16 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 172.16.0.0/12 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 172.16.0.0/12 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 192.168.0.0/16 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 192.168.0.0/16 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -i ! lo -s 127.0.0.0/8 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack iifname !\"lo\" ip saddr 127.0.0.0/8 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 224.0.0.0/4 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 224.0.0.0/4 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -d 224.0.0.0/4 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip daddr 224.0.0.0/4 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 240.0.0.0/5 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip saddr 240.0.0.0/5 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -d 240.0.0.0/5 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip daddr 240.0.0.0/5 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -s 0.0.0.0/8 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -d 0.0.0.0/8 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -d 239.255.255.0/24 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip daddr 239.255.255.0/24 counter jump xlog_drop_wanattack\n");
 
-      fprintf(fp, "-A wanattack -d 255.255.255.255  -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack ip daddr 255.255.255.255 counter jump xlog_drop_wanattack\n");
    }
 
    /*
@@ -6074,7 +6136,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
     *  Drop excessive RST packets to avoid SMURF attacks, by given the
     *  next real data packet in the sequence a better chance to arrive first.
     */
-   fprintf(fp, "-A wanattack -p tcp -m tcp --tcp-flags RST RST -m limit --limit 2/second --limit-burst 2 -j xlog_accept_wan2lan\n");
+   fprintf(fp, "add rule ip filter wanattack tcp flags & (rst) == rst limit rate 2/second burst 2 packets counter jump xlog_accept_wan2lan\n");
 
    /*
     * SYN Flood
@@ -6097,21 +6159,21 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
     if ('\0' != isp_connection[0] && 
         0 != strcmp("0.0.0.0", isp_connection) && 
         0 != strcmp(isp_connection, wan_ip)) {
-       fprintf(fp, "-A wanattack -s %s -j xlog_drop_wanattack\n", isp_connection);
+       fprintf(fp, "add rule ip filter wanattack ip saddr %s counter jump xlog_drop_wanattack\n", isp_connection);
     }
 
-    fprintf(fp, "-A wanattack -s %s -j xlog_drop_wanattack\n", lan_ipaddr);
+    fprintf(fp, "add rule ip filter wanattack ip saddr %s counter jump xlog_drop_wanattack\n", lan_ipaddr);
 
 
 #if defined (MULTILAN_FEATURE)
     do_multinet_wan2self_attack(fp);
 #endif
 
-    fprintf(fp, "-A wanattack -d %s -j xlog_drop_wanattack\n", lan_ipaddr);
+    fprintf(fp, "add rule ip filter wanattack ip daddr %s counter jump xlog_drop_wanattack\n", lan_ipaddr);
 
-    fprintf(fp, "-A wanattack -s 127.0.0.1 -j xlog_drop_wanattack\n");
+    fprintf(fp, "add rule ip filter wanattack ip saddr 127.0.0.1 counter jump xlog_drop_wanattack\n");
 
-    fprintf(fp, "-A wanattack -d 127.0.0.1 -j xlog_drop_wanattack\n");
+    fprintf(fp, "add rule ip filter wanattack ip daddr 127.0.0.1 counter jump xlog_drop_wanattack\n");
 
    /*
     * Port Scanning
@@ -6121,16 +6183,16 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    if (isPortscanDetectionEnabled) {
 
       // Anyone who tried to portscan us is locked out for an entire day.
-      fprintf(fp, "-A wanattack -m recent --name portscan --rcheck --seconds 86400 -j xlog_drop_wanattack\n");
+      fprintf(fp, "add rule ip filter wanattack @portscan { ip saddr timeout 86400s } jump xlog_drop_wanattack\n");
 
       // Once the day has passed, remove them from the portscan list
-      fprintf(fp, "-A wanattack   -m recent --name portscan --remove\n");
+      fprintf(fp, "delete element ip filter wanattack @portscan { ip saddr }\n");
 
 
       // These rules add scanners to the portscan list, and log the attempt.
-      fprintf(fp, "-A wanattack  -i %s -p tcp -m tcp --dport 139  -m recent --name portscan --set -j LOG --log-prefix \"Portscan:\" -m limit --limit 1/minute --limit-burst 1\n", current_wan_ifname);
+      fprintf(fp, "add rule ip filter wanattack iifname %s tcp dport 139 add @portscan { ip saddr } log prefix \"Portscan:\" limit rate 1/minute burst 1 packets\n", current_wan_ifname);
 
-      fprintf(fp, "-A wanattack  -i %s -p tcp -m tcp --dport 139 -m recent --name portscan --set -j xlog_drop_wanattack\n", current_wan_ifname);
+      fprintf(fp, "add rule ip filter wanattack iifname %s tcp dport 139 add @portscan { ip saddr } jump xlog_drop_wanattack\n", current_wan_ifname);
    }
         // FIREWALL_DEBUG("Exiting do_wan2self_attack\n");     
    return(0);
@@ -6147,7 +6209,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
 static int do_mgmt_override(FILE *nat_fp)
 {
        //  FIREWALL_DEBUG("Entering do_mgmt_override\n");     
-   fprintf(nat_fp, "-I prerouting_mgmt_override 1 -s %s/%s -d %s -p tcp  -m tcp --dport %s -j ACCEPT\n", lan_ipaddr, lan_netmask, lan_ipaddr, reserved_mgmt_port);
+   fprintf(nat_fp, "insert rule ip nat prerouting_mgmt_override ip saddr %s/24 ip daddr %s tcp dport %s counter accept\n", lan_ipaddr, lan_ipaddr, reserved_mgmt_port);
         // FIREWALL_DEBUG("Exiting do_mgmt_override\n");     
    return(0);
 }
@@ -6187,9 +6249,9 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
         }
     if (family == AF_INET) {
         if ((0 == strcmp(httpport, port)) || (0 == strcmp(httpsport, port))) {
-          fprintf(filt_fp, "-A wan2self_mgmt -i %s %s -p tcp -m tcp --dport %s -j webui_limit\n", interface, src, port);
+          fprintf(filt_fp, "add rule ip filter wan2self_mgmt iifname %s tcp dport %s counter jump webui_limit\n", interface,  port);
         } else {
-          fprintf(filt_fp, "-A wan2self_mgmt -i %s %s -p tcp -m tcp --dport %s -j ACCEPT \n", interface, src, port);
+          fprintf(filt_fp, "add rule ip filter wan2self_mgmt iifname %s ip saddr %s tcp dport %s accept \n", interface, src, port);
         }          
     } else { 
 #if defined(_COSA_BCM_MIPS_) //Fix  for XF3-5627
@@ -6201,9 +6263,9 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
 		}
 #endif
       if ((0 == strcmp(httpport, port)) || (0 == strcmp(httpsport, port))) {
-        fprintf(filt_fp, "-A INPUT -i %s %s -p tcp -m tcp --dport %s -j webui_limit\n", interface, src, port); 
+        fprintf(filt_fp, "add rule ip filter wan2self_mgmt iifname %s tcp dport %s counter jump webui_limit\n", interface, port); 
       } else {
-        fprintf(filt_fp, "-A INPUT -i %s %s -p tcp -m tcp --dport %s -j ACCEPT\n", interface, src, port); 
+        fprintf(filt_fp, "add rule ip filter input iifname %s ip saddr %s tcp dport %s accept\n", interface, src, port); 
       }
     }
          FIREWALL_DEBUG("Exiting remote_access_set_proto\n");    
@@ -6212,11 +6274,11 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
 static int lan_access_set_proto(FILE *fp,const char *port, const char *interface)
 {
 	if ((0 == strcmp("80", port)) || (0 == strcmp("443", port))) {
-	    fprintf(fp, "-A INPUT -i %s -p tcp -m tcp --dport %s -j webui_limit\n", interface, port);
+	    fprintf(fp, "add rule ip filter INPUT iifname %s  tcp dport %s counter jump webui_limit\n", interface, port);
 	}
 	else
 	{
-	    fprintf(fp, "-A INPUT -i %s -p tcp -m tcp --dport %s -j ACCEPT\n", interface, port);
+	    fprintf(fp, "add rule ip filter INPUT iifname %s tcp dport %s counter accept\n", interface, port);
 	}
 	return 0;
 }
@@ -6231,20 +6293,20 @@ static void do_container_allow(FILE *pFilter, FILE *pMangle, FILE *pNat, int fam
        return;
 
     if (family == AF_INET) {
-       fprintf(pFilter, "-I INPUT -i %s -p udp --dport 67 -j ACCEPT\n", lxcBridgeName);
-       fprintf(pFilter, "-I INPUT -i %s -p tcp --dport 67 -j ACCEPT\n", lxcBridgeName);
-       fprintf(pFilter, "-I INPUT -i %s -p udp --dport 53 -j ACCEPT\n", lxcBridgeName);
-       fprintf(pFilter, "-I INPUT -i %s -p tcp --dport 53 -j ACCEPT\n", lxcBridgeName);
-       fprintf(pMangle, "-I POSTROUTING -o %s -p udp -m udp --dport 68 -j CHECKSUM --checksum-fill\n", lxcBridgeName);
-       fprintf(pNat, "-I POSTROUTING -s 147.0.3.0/24 ! -d 147.0.3.0/24 -j MASQUERADE\n");
+       fprintf(pFilter, "insert rule ip filter INPUT iifname %s udp dport 67 counter accept\n", lxcBridgeName);
+       fprintf(pFilter, "insert rule ip filter INPUT iifname %s tcp dport 67 counter accept\n", lxcBridgeName);
+       fprintf(pFilter, "insert rule ip filter INPUT iifname %s udp dport 53 counter accept\n", lxcBridgeName);
+       fprintf(pFilter, "insert rule ip filter INPUT iifname %s tcp dport 53 counter accept\n", lxcBridgeName);
+       fprintf(pMangle, "add rule ip mangle postrouting oifname %s udp dport 68 counter checksum fill\n", lxcBridgeName);
+       fprintf(pNat, "add rule ip nat postrouting ip saddr 147.0.3.0/24 ip daddr != 147.0.3.0/24 masquerade\n");
     }
  
     if (family == AF_INET6) {
        fprintf(pNat, "-I POSTROUTING -s 2301:db8:1::/64 ! -d 2301:db8:1::/64 -j MASQUERADE\n");
     }
 
-    fprintf(pFilter, "-I FORWARD -i %s -j ACCEPT\n", lxcBridgeName);
-    fprintf(pFilter, "-I FORWARD -o %s -j ACCEPT\n", lxcBridgeName);
+    fprintf(pFilter, "add rule ip filter forward iifname %s accept\n", lxcBridgeName);
+    fprintf(pFilter, "add rule ip filter forward oifname %s accept\n", lxcBridgeName);
     
     FIREWALL_DEBUG("Exiting do_container_allow\n");
     return;
@@ -6665,8 +6727,8 @@ static int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
         }		
         if(!bEthWANEnable)
         {
-                fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 80 -j DROP\n", current_wan_ifname);
-                fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 443 -j DROP\n", current_wan_ifname);
+                fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 80 counter drop\n", current_wan_ifname);
+                fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 443 counter drop\n", current_wan_ifname);
         }
     }
     else
@@ -6712,14 +6774,14 @@ static int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
     //remote management is only available on eCM interface if it is enabled
 #ifdef _COSA_INTEL_XB3_ARM_ 
    if(family == AF_INET)
-        fprintf(filter_fp, "-A wan2self_mgmt -p tcp -m multiport --dports 21,23,%s,%s -j xlog_drop_wan2self\n", httpport, httpsport);
+        fprintf(filter_fp, "add rule ip filter wan2self_mgmt tcp dport { 21, 23, %s, %s } jump xlog_drop_wan2self\n", httpport, httpsport);
     else
         fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m multiport --dports 21,23,%s,%s -j DROP\n", isBridgeMode == 0 ? lan_ifname : cmdiag_ifname, httpport, httpsport);
          FIREWALL_DEBUG("Exiting do_remote_access_control\n");    
     return 0;
 #else
     if(family == AF_INET)
-        fprintf(filter_fp, "-A wan2self_mgmt -p tcp -m multiport --dports 23,%s,%s -j xlog_drop_wan2self\n", httpport, httpsport);
+        fprintf(filter_fp, "add rule ip filter wan2self_mgmt ip protocol tcp tcp dport { 23,8080,%s,%s,8181} counter jump xlog_drop_wan2self\n", httpport, httpsport);
     else
         fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m multiport --dports 23,%s,%s -j DROP\n", isBridgeMode == 0 ? lan_ifname : cmdiag_ifname, httpport, httpsport);
          FIREWALL_DEBUG("Exiting do_remote_access_control\n");
@@ -6744,7 +6806,7 @@ static int do_wan2self_ports(FILE *mangle_fp, FILE *nat_fp, FILE *filter_fp)
    // since connection tracking is turned of if current_wan_ipaddr = 0.0.0.0
    // we need to explicitly allow dns
    if (!isWanReady) {
-      fprintf(filter_fp, "-A wan2self_ports -i %s -p udp -m udp --sport 53 -j xlog_accept_wan2self\n", default_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter wan2self_ports iifname %s udp sport 53 jump xlog_accept_wan2self\n", default_wan_ifname);
    }
 
    /*
@@ -6753,37 +6815,37 @@ static int do_wan2self_ports(FILE *mangle_fp, FILE *nat_fp, FILE *filter_fp)
     * as well as unicast
     */
    if (isRipWanEnabled) {
-      fprintf(filter_fp, "-A wan2self_ports -d 224.0.0.9 -p udp -m udp --dport 520 -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports ip daddr 224.0.0.9 udp dport 520 jump xlog_accept_wan2self\n");
       if (isDmzEnabled) {
-         fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 -d 224.0.0.9 -p udp -m udp --dport 520 -j ACCEPT\n");
+         fprintf(nat_fp, "insert rule ip nat prerouting_fromwan_todmz position 1 ip daddr 224.0.0.9 udp dport 520 accept\n");
       }
 
-      fprintf(filter_fp, "-A wan2self_ports -p udp -m udp --dport 520 -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports udp dport 520 jump xlog_accept_wan2self\n");
       if (isDmzEnabled) {
-         fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 --dport 520  -j ACCEPT\n");
+         fprintf(nat_fp, "insert rule ip nat prerouting_fromwan_todmz position 1 udp dport 520 accept\n");
       }
 
       // set QoS DSCP markings
-     fprintf(mangle_fp, "-A postrouting_qos -p udp -m udp --dport 520 -j DSCP --set-dscp-class cs6\n");
+     fprintf(mangle_fp, "add rule ip mangle postrouting_qos udp dport 520 set dscp cs6\n");
    }
 
    /*
     * if the development override switch is enabled then allow ssh, http, https, from wan side
     */
    if (isDevelopmentOverride) {
-      fprintf(filter_fp, "-A wan2self_ports -p tcp -m tcp --dport 22 -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 22 jump xlog_accept_wan2self\n");
       if (isDmzEnabled) {
-         fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 -p tcp -m tcp --dport 22  -j ACCEPT\n");
+         fprintf(nat_fp, "insert rule ip nat prerouting_fromwan_todmz position 1 tcp dport 22 accept\n");
       }
 
-      fprintf(filter_fp, "-A wan2self_ports -p tcp -m tcp --dport 80 -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 80 jump xlog_accept_wan2self\n");
       if (isDmzEnabled) {
-         fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 -p tcp -m tcp --dport 80  -j ACCEPT\n");
+         fprintf(nat_fp, "insert rule ip nat prerouting_fromwan_todmz position 1 tcp dport 80 accept\n");
       }
 
-      fprintf(filter_fp, "-A wan2self_ports -p tcp -m tcp --dport 443 -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 443 jump xlog_accept_wan2self\n");
       if (isDmzEnabled) {
-         fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 -p tcp -m tcp --dport 443  -j ACCEPT\n");
+         fprintf(nat_fp, "insert rule ip nat prerouting_fromwan_todmz position 1 tcp dport 443 accept\n");
       }
 
    }
@@ -6792,16 +6854,16 @@ static int do_wan2self_ports(FILE *mangle_fp, FILE *nat_fp, FILE *filter_fp)
    {
       if (strncasecmp(firewall_level, "Medium", strlen("Medium")) == 0)
       {
-         fprintf(filter_fp, "-A wan2self_ports -p tcp --dport 113 -j xlog_drop_wan2self\n"); // IDENT
-         fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -j xlog_drop_wan2self\n"); // Drop ICMP PING
+         fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 113 counter jump xlog_drop_wan2self\n"); // IDENT
+         fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request counter jump xlog_drop_wan2self\n"); // Drop ICMP PING
       }
       else if (strncasecmp(firewall_level, "Low", strlen("Low")) == 0)
       {
-         fprintf(filter_fp, "-A wan2self_ports -p tcp --dport 113 -j xlog_drop_wan2self\n"); // IDENT
+         fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 113 counter jump xlog_drop_wan2self\n"); // IDENT
       #if defined(CONFIG_CCSP_DROP_ICMP_PING)
-         fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -j xlog_drop_wan2self\n"); // Drop ICMP PING
+         fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request counter jump xlog_drop_wan2self\n"); // Drop ICMP PING
       #else
-         fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -m limit --limit 3/second -j xlog_accept_wan2self\n"); // Allow ICMP PING with limited rate
+         fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request limit rate 3/second burst 5 packets counter jump xlog_accept_wan2self\n"); // Allow ICMP PING with limited rate
       #endif
       }
       else if (strncasecmp(firewall_level, "Custom", strlen("Custom")) == 0)
@@ -6813,32 +6875,32 @@ static int do_wan2self_ports(FILE *mangle_fp, FILE *nat_fp, FILE *filter_fp)
             fprintf(filter_fp, "-A wan2self_ports -p tcp --dport 443 -j xlog_drop_wan2self\n"); // HTTPs
          }
          */
-         fprintf(filter_fp, "-A wan2self_ports -p tcp --dport 113 -j %s\n", isIdentBlocked ? "xlog_drop_wan2self" : "xlog_accept_wan2self"); // IDENT
+         fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 113 jump %s\n", isIdentBlocked ? "xlog_drop_wan2self" : "xlog_accept_wan2self"); // IDENT
          if(isPingBlocked) {
-             fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -j %s\n", "xlog_drop_wan2self"); // ICMP PING
+             fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request jump %s\n", "xlog_drop_wan2self"); // ICMP PING
          }
          else {
-             fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -m limit --limit 3/second -j %s\n", "xlog_accept_wan2self"); // ICMP PING
+             fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request limit rate 3/second jump %s\n", "xlog_accept_wan2self"); // ICMP PING
          }
       }
       else //None
       {
-         fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -m limit --limit 3/second -j xlog_accept_wan2self\n"); // ACCEPT ICMP PING if Firewall is disabled
+         fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request limit rate 3/second jump xlog_accept_wan2self\n"); // ACCEPT ICMP PING if Firewall is disabled
       }
 
       // we still need to protect against other icmp besides ping
-      fprintf(filter_fp, "-A wan2self_ports -p icmp -m limit --limit 1/second -j xlog_accept_wan2self\n");
+      fprintf(filter_fp, "add rule ip filter wan2self_ports ip protocol icmp limit rate 1/second burst 5 packets counter jump xlog_accept_wan2self\n");
 //#ifdef _COSA_INTEL_XB3_ARM_
 //      fprintf(filter_fp, "-A wan2self_ports ! -i erouter0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m limit --limit 10/sec --limit-burst 20 -j ACCEPT\n");
 //      fprintf(filter_fp, "-A wan2self_ports ! -i erouter0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j DROP\n");
 //#endif
       //rule for IGMP(protocol num is 2)
-      fprintf(filter_fp, "-A wan2self_ports -p 2 -j %s\n", "xlog_accept_wan2self");
+      fprintf(filter_fp, " add rule ip filter wan2self_ports ip protocol igmp counter jump xlog_accept_wan2self\n");
    }
    else //High Level
    {
-       fprintf(filter_fp, "-A wan2self_ports -p tcp --dport 113 -j xlog_drop_wan2self\n"); // IDENT
-       fprintf(filter_fp, "-A wan2self_ports -p icmp --icmp-type 8 -j xlog_drop_wan2self\n"); // DROP ICMP PING
+       fprintf(filter_fp, "add rule ip filter wan2self_ports tcp dport 113 counter jump xlog_drop_wan2self\n"); // IDENT
+       fprintf(filter_fp, "add rule ip filter wan2self_ports icmp type echo-request limit rate 3/second burst 5 packets counter jump xlog_accept_wan2self\n"); // DROP ICMP PING
    }
         // FIREWALL_DEBUG("Exiting do_wan2self_ports\n");    
    return(0);
@@ -6860,7 +6922,7 @@ static int do_wan2self_allow(FILE *filter_fp)
    if(isFWTS_enable && isWanStaticIPReady){
 //      fprintf(filter_fp, "-A wan2self_allow -d %s -p icmp --icmp-type 8 -m limit --limit 3/second -j %s\n", current_wan_static_ipaddr,"xlog_accept_wan2self");
       for(i = 0; i < StaticIPSubnetNum ;i++ )
-         fprintf(filter_fp, "-A wan2self_allow -d %s -p icmp --icmp-type 8 -m limit --limit 3/second -j %s\n",  StaticIPSubnet[i].ip,"xlog_accept_wan2self");
+         fprintf(filter_fp, "add rule ip filter wan2self_allow ip daddr %s icmp type echo-request limit rate 3/second jump %s\n",  StaticIPSubnet[i].ip,"xlog_accept_wan2self");
   }
 #endif
     return 0;
@@ -8413,14 +8475,14 @@ void block_url_by_ipaddr(FILE *fp, char *url, char *dropLog, int ipver, char *in
             {   
                 if(nstdPort[0] == '\0')
                 {
-                    fprintf(fp, "-A lan2wan_pc_site -d %s -p tcp -m tcp --dport 80 -m comment --comment \"host match %s \" -j %s\n", ipAddr, url, dropLog);
-                    fprintf(fp, "-A lan2wan_pc_site -d %s -p tcp -m tcp --dport 443 -m comment --comment \"host match %s \" -j %s\n", ipAddr, url, dropLog);
+                    fprintf(fp, "add rule ip filter lan2wan_pc_site ip daddr %s tcp dport 80 comment \"host match %s\" jump %s\n", ipAddr, url, dropLog);
+                    fprintf(fp, "add rule ip filter lan2wan_pc_site ip daddr %s tcp dport 443 comment \"host match %s\" jump %s \n", ipAddr, url, dropLog);
                 }
                 else
-                    fprintf(fp, "-A lan2wan_pc_site -d %s -p tcp -m tcp --dport %s -m comment --comment \"host match %s \" -j %s\n", ipAddr, nstdPort, url, dropLog);
+                    fprintf(fp, "add rule ip filter lan2wan_pc_site ip daddr %s tcp dport %s comment \"host match %s\" jump %s\n", ipAddr, nstdPort, url, dropLog);
             }
             else
-                fprintf(fp, "-A lan2wan_pc_site -d %s -p tcp -m tcp --dport %s -m comment --comment \"host match %s \" -j %s\n", ipAddr, nstdPort, url, dropLog);
+                fprintf(fp, "add rule ip filter lan2wan_pc_site ip daddr %s tcp dport %s comment \"host match %s\" jump %s\n", ipAddr, nstdPort, url, dropLog);
         }
 
         fclose(ipRecords);
@@ -8480,7 +8542,7 @@ static void do_device_based_parcon_allow(FILE *fp)
     while(fgets(line, sizeof(line), allowList) != NULL) {
         if((t = strchr(line, ',')) != NULL) {
             *t = '\0';
-            fprintf(fp, "-A parcon_allow_list -m mac --mac-source %s -j ACCEPT\n", line);
+            fprintf(fp, "add rule ip filter parcon_allow_list ether ip saddr %s accept\n", line);
         }
     }
     FIREWALL_DEBUG("Exiting do_device_based_parcon_allow\n"); 
@@ -8676,13 +8738,13 @@ static int do_dns_route(FILE *nat_fp, int iptype) {
 			{
 	                #if defined (INTEL_PUMA7)
 				// Prerouting is bypassed for the Xi devices (Needed only for XB6)
-                                fprintf(nat_fp, "-A prerouting_fromlan -i %s ! -s 169.254.0.0/16 -p udp --dport 53 -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr);
-                                fprintf(nat_fp, "-A prerouting_fromlan -i %s ! -s 169.254.0.0/16 -p tcp --dport 53 -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr);
+                                fprintf(nat_fp, "add rule ip nat prerouting_fromlan iifname %s ip saddr != 169.254.0.0/16 tcp dport 53 dnat to %s\n",lan_ifname,lan_ipaddr);
+                                fprintf(nat_fp, "add rule ip nat prerouting_fromlan iifname %s ip saddr != 169.254.0.0/16 udp dport 53 dnat to %s\n",lan_ifname,lan_ipaddr);
                                 printf("### XDNS : Feature Enabled XDNS ipv4 ### \n");
                         #else
 
-                                fprintf(nat_fp, "-A prerouting_fromlan -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr);
-                                fprintf(nat_fp, "-A prerouting_fromlan -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr);
+                                fprintf(nat_fp, "add rule ip nat prerouting_fromlan iifname %s tcp dport 53 dnat to %s\n",lan_ifname,lan_ipaddr);
+                                fprintf(nat_fp, "add rule ip nat prerouting_fromlan iifname %s udp dport 53 dnat to %s\n",lan_ifname,lan_ipaddr);
                                 printf("### XDNS : Feature Enabled XDNS ipv4 ### \n");
                         #endif
 
@@ -8853,7 +8915,7 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
          if (0 != rc || '\0' == query[0]) continue;
          if(flag == 1)
          {
-            fprintf(fp, "-A prerouting_devices -p tcp -m mac --mac-source %s -j ACCEPT\n",query);
+            fprintf(fp, "add rule ip filter prerouting_devices ip protocol tcp ether ip saddr %s accept\n",query);
          }
          else
          {
@@ -9769,7 +9831,7 @@ static int do_multinet_lan2wan_disable (FILE *filter_fp)
         net_resp2[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp2, sizeof(net_resp2));
 
-        fprintf(filter_fp, "-A lan2wan_disable -s %s/%s -j DROP\n", net_resp, net_resp2);
+        fprintf(filter_fp, "add rule ip filter lan2wan_disable ip daddr %s/%s counter drop\n", net_resp, net_resp2);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -9791,11 +9853,11 @@ static void do_lan2wan_disable(FILE *filter_fp)
 {
    FIREWALL_DEBUG("Entering do_lan2wan_disable\n");
 #if defined (_WNXL11BWL_PRODUCT_REQ_) 
-   fprintf(filter_fp, "-A lan2wan_disable -d 169.254.70.0/16 -j DROP\n");
-   fprintf(filter_fp, "-A lan2wan_disable -s 169.254.70.0/16 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan_disable ip daddr 169.254.70.0/16 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan_disable ip saddr 169.254.70.0/16 counter drop\n");
 #else
-   fprintf(filter_fp, "-A lan2wan_disable -d 169.254.0.0/16 -j DROP\n");
-   fprintf(filter_fp, "-A lan2wan_disable -s 169.254.0.0/16 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan_disable ip daddr 169.254.0.0/16 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan_disable ip saddr 169.254.0.0/16 counter drop\n");
 #endif
 
    /* if nat is disable or
@@ -9809,7 +9871,7 @@ static void do_lan2wan_disable(FILE *filter_fp)
          return ;
 #endif
     if(!isNatReady){
-         fprintf(filter_fp, "-A lan2wan_disable -s %s/%s -o %s -j DROP\n", lan_ipaddr, lan_netmask, current_wan_ifname);
+         fprintf(filter_fp, "-A lan2wan_disable -s %s/%d -o %s -j DROP\n", lan_ipaddr, subnet_mask_to_cidr(lan_netmask), current_wan_ifname);
 
 #if defined (MULTILAN_FEATURE)
          do_multinet_lan2wan_disable(filter_fp);
@@ -9834,21 +9896,21 @@ static int do_lan2wan_helpers(FILE *raw_fp)
    FIREWALL_DEBUG("Entering do_lan2wan_helpers\n");
 
    /* Allow FTP passthrough to work */
-   fprintf(raw_fp, "-A lan2wan_helpers -p tcp --dport 21 -j CT --helper ftp\n");
+   fprintf(raw_fp, "add rule ip raw lan2wan_helpers tcp dport 21 counter ct helper ftp\n");
 
 #if defined(CONFIG_CCSP_VPN_PASSTHROUGH)
    char query[2] = {'\0'};
 
    query[0] = '\0';
    if(!((0==syscfg_get(NULL, "PPTPPassthrough", query, sizeof(query))) && (atoi(query)==0))) {
-       fprintf(raw_fp, "-A lan2wan_helpers -p tcp --dport 1723 -j CT --helper pptp\n"); //Load PPTP helper
+       fprintf(raw_fp, "add rule ip raw lan2wan_helpers tcp dport 1723 counter ct helper pptp\n"); //Load PPTP helper
        FIREWALL_DEBUG("Enabling PPTP passthrough helper\n");
    }
 #endif
 
    /* RTSP helper */
 #ifdef CONFIG_CCSP_RTSP_HELPER
-   fprintf(raw_fp, "-A lan2wan_helpers -p tcp --dport 554 -j CT --helper rtsp\n");
+   fprintf(raw_fp, "add rule ip raw lan2wan_helpers tcp dport 554 counter ct helper rtsp\n");
 #endif
    FIREWALL_DEBUG("Exiting do_lan2wan_helpers\n");
    return(0);
@@ -9872,14 +9934,14 @@ static int do_lan2wan_misc(FILE *filter_fp)
     * if the wan is currently unavailable, then drop any packets from lan to wan
     */ 
    if (!isWanReady) {
-      fprintf(filter_fp, "-I lan2wan_misc 1 -o %s -j DROP\n", current_wan_ifname);
+      fprintf(filter_fp, "insert rule ip filter lan2wan_misc oifname %s counter drop\n", current_wan_ifname);
    }
    char mtu[26];
    int tcp_mss_limit;
    if ( 0 == sysevent_get(sysevent_fd, sysevent_token, "ppp_clamp_mtu", mtu, sizeof(mtu)) ) {
       if ('\0' != mtu[0] && 0 != strncmp("0", mtu, sizeof(mtu)) ) {
          tcp_mss_limit=atoi(mtu) + 1;
-         fprintf(filter_fp, "-A lan2wan_misc -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss %d: -j TCPMSS --set-mss %s\n", tcp_mss_limit, mtu);
+         fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp flags syn,rst syn tcp mss %d: counter tcp set mss %s\n", tcp_mss_limit, mtu);
       }
    }
 
@@ -9890,28 +9952,28 @@ static int do_lan2wan_misc(FILE *filter_fp)
 
         syscfg_get("blockipsec", "result", query, sizeof(query));
         if (strcmp(query,"DROP") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 500  -j DROP\n");
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 4500  -j DROP\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 500 counter drop\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 4500 counter drop\n");
         }
         else if (strcmp(query,"ACCEPT") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 500  -j ACCEPT\n");
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 4500  -j ACCEPT\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 500 counter accept\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 4500 counter accept\n");
         }
 
         syscfg_get("blockl2tp", "result", query, sizeof(query));
         if (strcmp(query,"DROP") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 1701  -j DROP\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 1701 counter drop\n");
         }
         else if (strcmp(query,"ACCEPT") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 1701  -j ACCEPT\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 1701 counter accept\n");
         }
 
         syscfg_get("blockpptp", "result", query, sizeof(query));
         if (strcmp(query,"DROP") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 1723  -j DROP\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 1723 counter drop\n");
         }
         else if (strcmp(query,"ACCEPT") == 0) {
-            fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 1723  -j ACCEPT\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 1723 counter accept\n");
         }
         char sites_enabled[MAX_QUERY];
         sites_enabled[0] = '\0';
@@ -9920,12 +9982,12 @@ static int do_lan2wan_misc(FILE *filter_fp)
         {
             syscfg_get("blockssl", "result", query, sizeof(query));
             if (strcmp(query,"DROP") == 0) {
-                fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 443  -j DROP\n");
-                fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 443  -j DROP\n");
+                fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 443 counter drop\n");
+                fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 443 counter drop\n");
             }
             else if(strcmp(query,"ACCEPT") == 0) {
-                fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 443  -j ACCEPT\n");
-                fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 443  -j ACCEPT\n");
+                fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 443 counter accept\n");
+                fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 443 counter accept\n");
             }
         }
     }
@@ -9934,33 +9996,33 @@ static int do_lan2wan_misc(FILE *filter_fp)
    if (isWanReady && strncasecmp(firewall_level, "High", strlen("High")) == 0)
    {
       // enforce high security - per requirement
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 80   -j RETURN\n"); // HTTP
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 8080 -j RETURN\n"); // WEBPA
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 443  -j RETURN\n"); // HTTPS
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 53   -j RETURN\n"); // DNS
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 53   -j RETURN\n"); // DNS
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 119  -j RETURN\n"); // NTP
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 119  -j RETURN\n"); // NTP
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 123  -j RETURN\n"); // NTP
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 123  -j RETURN\n"); // NTP
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 25   -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 110  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 143  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 465  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 587  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 993  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 995  -j RETURN\n"); // EMAIL
-      fprintf(filter_fp, "-A lan2wan_misc -p gre              -j RETURN\n"); // GRE
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 500  -j RETURN\n"); // VPN
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 80 counter return\n"); // HTTP
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 8080 counter return\n");// WEBPA
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 443 counter return\n"); // HTTPS
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 53 counter return\n"); // DNS
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 53 counter return\n"); // DNS
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 119 counter return\n"); // NTP
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 119 counter return\n"); // NTP
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 123 counter return\n"); // NTP
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 123 counter return\n"); // NTP
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 25 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 110 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 143 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 465 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 587 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 993 counter return\n");// EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 995 counter return\n"); // EMAIL
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc ip protocol gre counter return\n"); // GRE
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 500 counter return\n"); // VPN
       //zqiu>> cisco vpn
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 4500  -j RETURN\n"); // VPN
-      fprintf(filter_fp, "-A lan2wan_misc -p udp --dport 62515  -j RETURN\n"); // VPN
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 4500 counter return\n"); // VPN
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc udp dport 62515 counter return\n"); // VPN
       //zqiu<<
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 1723 -j RETURN\n"); // VPN
-      fprintf(filter_fp, "-A lan2wan_misc -p tcp --dport 3689 -j RETURN\n"); // ITUNES
-      fprintf(filter_fp, "-A lan2wan_misc -m state --state RELATED,ESTABLISHED -j RETURN\n");
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 1723 counter return\n"); // VPN
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc tcp dport 3689 counter return\n"); // ITUNES
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc ct state related,established counter return\n");
 #if !defined(_PLATFORM_IPQ_)
-      fprintf(filter_fp, "-A lan2wan_misc -j xlog_drop_lan2wan_misc\n");
+      fprintf(filter_fp, "add rule ip filter lan2wan_misc counter jump xlog_drop_lan2wan_misc\n");
 #endif
    }
    FIREWALL_DEBUG("Exiting do_lan2wan_misc\n");
@@ -9969,8 +10031,8 @@ static int do_lan2wan_misc(FILE *filter_fp)
 
 static void do_add_TCP_MSS_rules(FILE *mangle_fp)
 {
-    fprintf(mangle_fp, "-I FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n");
-    fprintf(mangle_fp, "-I OUTPUT -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n");
+//    fprintf(mangle_fp, "insert rule ip mangle FORWARD tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu\n");
+    fprintf(mangle_fp, "insert rule ip mangle OUTPUT tcp flags & (syn|rst) == syn counter tcp option maxseg size set rt mtu\n");
 }
 
 /*
@@ -10061,7 +10123,7 @@ static int do_lan2wan(FILE *mangle_fp, FILE *filter_fp, FILE *nat_fp)
 static void add_usgv2_wan2lan_general_rules(FILE *fp)
 {
    FIREWALL_DEBUG("Entering add_usgv2_wan2lan_general_rules\n"); 
-    fprintf(fp, "-A wan2lan_misc -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
+    fprintf(fp, "add rule ip filter wan2lan_misc ct state related,established  counter accept\n");
 
     if (strncasecmp(firewall_level, "High", strlen("High")) == 0) {
         if (isDmzEnabled) {
@@ -10071,7 +10133,7 @@ static void add_usgv2_wan2lan_general_rules(FILE *fp)
 
     } else if (strncasecmp(firewall_level, "Medium", strlen("Medium")) == 0) {
 
-        fprintf(fp, "-A wan2lan_misc -p tcp --dport 113 -j xlog_drop_wan2lan\n"); // IDENT
+        fprintf(fp, "add rule ip filter wan2lan_misc tcp dport 113 counter jump xlog_drop_wan2lan\n"); // IDENT
         fprintf(fp, "-A wan2lan_misc -p icmp --icmp-type 8 -j xlog_drop_wan2lan\n"); // ICMP PING
 
         fprintf(fp, "-A wan2lan_misc -p tcp --dport 1214 -j xlog_drop_wan2lan\n"); // Kazaa
@@ -10083,7 +10145,7 @@ static void add_usgv2_wan2lan_general_rules(FILE *fp)
 
     } else if (strncasecmp(firewall_level, "Low", strlen("Low")) == 0) {
 
-        fprintf(fp, "-A wan2lan_misc -p tcp --dport 113 -j xlog_drop_wan2lan\n"); // IDENT
+        fprintf(fp, "add rule ip filter wan2lan_misc tcp dport 113 counter jump xlog_drop_wan2lan\n"); // IDENT
 
     } else if (strncasecmp(firewall_level, "Custom", strlen("Custom")) == 0) {
         
@@ -10093,7 +10155,7 @@ static void add_usgv2_wan2lan_general_rules(FILE *fp)
         }
 
         if (isIdentBlocked) {
-            fprintf(fp, "-A wan2lan_misc -p tcp --dport 113 -j xlog_drop_wan2lan\n"); // IDENT
+            fprintf(fp, "add rule ip filter wan2lan_misc tcp dport 113 counter jump xlog_drop_wan2lan\n"); // IDENT
         }
 
         if (isPingBlocked) {
@@ -10345,7 +10407,7 @@ static int do_multinet_wan2lan_disable (FILE *filter_fp)
         net_resp2[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp2, sizeof(net_resp2));
 
-        fprintf(filter_fp, "-A wan2lan_disabled -d %s/%s -j DROP\n", net_resp, net_resp2);
+        fprintf(filter_fp, "add rule ip filter wan2lan_disabled ip daddr %s/%s counter drop\n", net_resp, net_resp2);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -10384,7 +10446,7 @@ static int do_wan2lan_disabled(FILE *fp)
    if (strncmp(mapt_config_value,SET, 3) != 0)
    {
       if (!isNatReady ) {
-         fprintf(fp, "-A wan2lan_disabled -d %s/%s -j DROP\n", lan_ipaddr, lan_netmask);
+         fprintf(fp, "add rule ip filter wan2lan_disabled ip daddr %s/%s counter drop\n", lan_ipaddr, subnet_mask_to_cidr(lan_netmask));
       }
    }
 #endif //FEATURE_MAPT
@@ -10394,7 +10456,7 @@ static int do_wan2lan_disabled(FILE *fp)
     * if the wan is currently unavailable, then drop any packets from wan to lan
     */
    if (!isNatReady ) {
-      fprintf(fp, "-A wan2lan_disabled -i %s -d %s/%s -j DROP\n", current_wan_ifname, lan_ipaddr, lan_netmask);
+      fprintf(fp, "add rule ip filter wan2lan_disabled iifname %s ip daddr %s/%d counter drop\n", current_wan_ifname, lan_ipaddr, subnet_mask_to_cidr(lan_netmask));
 
 #if defined (MULTILAN_FEATURE)
       do_multinet_wan2lan_disable(fp);
@@ -10423,7 +10485,7 @@ static int do_wan2lan_accept(FILE *fp)
 
    if (!isMulticastBlocked) {
       // accept multicast from our wan
-      fprintf(fp, "-A wan2lan_accept -p udp -m udp --destination 224.0.0.0/4 -j ACCEPT\n");
+      fprintf(fp, "add rule ip filter wan2lan_accept ip daddr 224.0.0.0/4  counter accept\n");
    }
    FIREWALL_DEBUG("Exiting do_wan2lan_accept\n"); 
    return(0);
@@ -10444,12 +10506,12 @@ static void do_wan2lan_staticip(FILE *filter_fp)
    FIREWALL_DEBUG("Entering do_wan2lan_staticip\n"); 	  
     if(isWanStaticIPReady && isFWTS_enable){
         for(i = 0; i < StaticIPSubnetNum; i++){
-            fprintf(filter_fp, "-A wan2lan_staticip -d %s/%s -j ACCEPT\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
+            fprintf(filter_fp, "add rule ip filter wan2lan_staticip ip daddr %s/%s counter accept\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
         }
     }
     
     for(i = 0; i < StaticIPSubnetNum; i++){
-        fprintf(filter_fp, "-A wan2lan_staticip_post -d %s/%s -j ACCEPT\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
+        fprintf(filter_fp, "add rule ip filter wan2lan_staticip_post ip daddr %s/%s counter accept\n", StaticIPSubnet[i].ip, StaticIPSubnet[i].mask);
     }
    FIREWALL_DEBUG("Exiting do_wan2lan_staticip\n"); 	  
 }
@@ -10707,8 +10769,8 @@ static int prepare_multinet_prerouting_nat (FILE *nat_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
 
-        fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromlan\n", net_resp);
-        fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_devices\n", net_resp);
+        fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter prerouting_fromlan\n", net_resp);
+        fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter prerouting_devices\n", net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -10756,7 +10818,7 @@ static int prepare_multinet_postrouting_nat (FILE *nat_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
 
-        fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_tolan\n", net_resp);
+        fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_tolan\n", net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -10777,17 +10839,17 @@ static void prepare_ipc_filter(FILE *filter_fp) {
                 FIREWALL_DEBUG("Entering prepare_ipc_filter\n"); 	  
 #if !defined (_COSA_BCM_ARM_) && !defined(INTEL_PUMA7) && !defined(_PLATFORM_TURRIS_) && !defined(_COSA_QCA_ARM_)
     // TODO: fix this hard coding
-    fprintf(filter_fp, "-I OUTPUT -o %s -j ACCEPT\n", "l2sd0.500");
-    fprintf(filter_fp, "-I INPUT -i %s -j ACCEPT\n", "l2sd0.500");
+    fprintf(filter_fp, "insert rule ip filter OUTPUT oifname %s counter accept\n", "l2sd0.500");
+    fprintf(filter_fp, "insert rule ip filter INPUT oifname %s counter accept\n", "l2sd0.500");
 //zqiu>>
 //  make sure rpc channel are not been blocked
-    fprintf(filter_fp, "-I OUTPUT -o %s -j ACCEPT\n", "l2sd0.4093");
-    fprintf(filter_fp, "-I INPUT -i %s -j ACCEPT\n", "l2sd0.4093");
+    fprintf(filter_fp, "insert rule ip filter OUTPUT oifname %s counter accept\n", "l2sd0.4093");
+    fprintf(filter_fp, "insert rule ip filter INPUT iifname %s counter accept\n", "l2sd0.4093");
 //zqiu<<
 #endif
 
 #if (defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_)) && !defined(_HUB4_PRODUCT_REQ_)
-   fprintf(filter_fp, "-I INPUT -i %s -j ACCEPT\n", "privbr");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname %s counter accept\n", "privbr");
 #endif
 
                 FIREWALL_DEBUG("Exiting prepare_ipc_filter\n"); 	  
@@ -10854,7 +10916,7 @@ static int prepare_multinet_filter_input (FILE *filter_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
 
-        fprintf(filter_fp, "-A INPUT -i %s -j lan2self\n", net_resp);
+        fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump lan2self\n", net_resp);
 
     } while ((tok = strtok(NULL, " ")) != NULL);
 #else
@@ -10864,7 +10926,7 @@ static int prepare_multinet_filter_input (FILE *filter_fp)
 #if (defined(FEATURE_MAPT) && defined(NAT46_KERNEL_SUPPORT)) || defined(FEATURE_SUPPORT_MAPT_NAT46)
     if (isMAPTReady)
     {
-        fprintf(filter_fp, "-I INPUT -i %s -p gre -j ACCEPT\n", NAT46_INTERFACE);
+        fprintf(filter_fp, "insert rule ip filter INPUT iifname %s ip protocol gre counter accept\n", NAT46_INTERFACE);
     }
 #endif //FEATURE_MAPT
     FIREWALL_DEBUG("Exiting prepare_multinet_filter_input\n"); 	 
@@ -11125,24 +11187,24 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
         
 //         fprintf(filter_fp, "-I INPUT -i %s -d %s -j ACCEPT\n", net_resp, net_ip);
 #if !defined(_HUB4_PRODUCT_REQ_) /* Rules for pod interface */
-        fprintf(filter_fp, "-A INPUT -i %s -d %s -j ACCEPT\n", net_resp, ip);
-        fprintf(filter_fp, "-A INPUT -i %s -m pkttype ! --pkt-type unicast -j ACCEPT\n", net_resp);
+        fprintf(filter_fp, "add rule ip filter INPUT iifname %s ip daddr %s counter accept\n", net_resp, ip);
+        fprintf(filter_fp, "add rule ip filter INPUT iifname %s pkttype != unicast counter jump accept\n", net_resp);
 #ifdef MULTILAN_FEATURE
 	if ( 0 == strncmp( lan_ifname, net_resp, strlen(lan_ifname))){
-        fprintf(filter_fp, "-A FORWARD -i %s -o %s -j lan2wan\n", net_resp, current_wan_ifname);
+        fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter lan2wan\n", net_resp, current_wan_ifname);
 	}
-        fprintf(filter_fp, "-A FORWARD -i %s -o %s -j wan2lan\n", current_wan_ifname, net_resp);
+        fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter wan2lan\n", current_wan_ifname, net_resp);
 #else
-        fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", net_resp, current_wan_ifname);
-        fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", current_wan_ifname, net_resp);
+        fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter accept\n", net_resp, current_wan_ifname);
+        fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter accept\n", current_wan_ifname, net_resp);
 #endif /*MULTILAN_FEATURE*/
 #endif /*_HUB4_PRODUCT_REQ_*/
         //fprintf(filter_fp, "-A OUTPUT -o %s -j ACCEPT\n", net_resp);
 
 #if defined (INTEL_PUMA7) || ((defined (_COSA_BCM_ARM_) || defined (_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)) && !defined(_CBR_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_))
         if ( 0 != strncmp( lan_ifname, net_resp, strlen(lan_ifname))) { // block forwarding between bridge
-        	fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", lan_ifname, net_resp);
-        	fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", net_resp, lan_ifname);
+        	fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter drop\n", lan_ifname, net_resp);
+        	fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter drop\n", net_resp, lan_ifname);
         }
 #endif
         
@@ -11193,28 +11255,28 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
     fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
 #elif defined (INTEL_PUMA7) || (defined (_COSA_BCM_ARM_) && !defined(_CBR_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_)) || defined(_COSA_QCA_ARM_) // ARRIS XB6 ATOM, TCXB6
-    fprintf(filter_fp, "-A INPUT -i ath12 -d 169.254.0.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i ath12 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"ath12\" ip daddr 169.254.0.0/24 counter accept\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"ath12\" pkttype != unicast counter accept\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath12\" oifname \"erouter0\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"brlan0\" oifname \"ath12\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"brlan1\" oifname \"ath12\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath12\" oifname \"brlan0\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath12\" oifname \"brlan1\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"erouter0\" oifname \"ath12\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath12\" ip protocol tcp ip daddr 192.168.100.1 tcp dport { 22,80,443} counter drop\n");
 
-    fprintf(filter_fp, "-A INPUT -i ath13 -d 169.254.1.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i ath13 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"ath13\" ip daddr 169.254.1.0/24 counter accept\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"ath13\" pkttype != unicast counter accept\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath13\" oifname \"erouter0\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"brlan0\" oifname \"ath13\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"brlan1\" oifname \"ath13\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath13\" oifname \"brlan0\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath13\" oifname \"brlan1\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"erouter0\" oifname \"ath13\" counter drop\n");
+    fprintf(filter_fp, "add rule ip filter FORWARD iifname \"ath13\" ip protocol tcp ip daddr 192.168.100.1 tcp dport { 22,80,443} counter drop\n");
 
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"brebhaul\" ip daddr 169.254.85.0/24 counter accept\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"brebhaul\" pkttype != unicast counter accept\n");
 #elif defined (_PLATFORM_TURRIS_)
     fprintf(filter_fp, "-A INPUT -i wifi2 -d 169.254.0.0/24 -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i wifi2 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
@@ -11248,8 +11310,8 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
 #endif
 #endif
 #if !defined(_HUB4_PRODUCT_REQ_)
-    fprintf(filter_fp, "-A INPUT -i l2sd0.4090 -d 192.168.251.0/24 -p tcp --dport 6666 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i br403 -d 192.168.245.0/24 -p tcp --dport 6666 -j ACCEPT\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"l2sd0.4090\" ip daddr 192.168.251.0/24 tcp dport 6666 counter accept\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"br403\" ip daddr 192.168.245.0/24 tcp dport 6666 counter accept\n");
 #endif /*_HUB4_PRODUCT_REQ_*/
 
 #if defined(FEATURE_COGNITIVE_WIFIMOTION)
@@ -11257,8 +11319,8 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
 #endif
 
 #if defined (INTEL_PUMA7) || ((defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)) && !defined(_CBR_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_)) || defined (_CBR2_PRODUCT_REQ_)
-    fprintf(filter_fp, "-A INPUT -i br403 -d 192.168.245.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i br403 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"br403\" ip daddr 192.168.245.0/24 counter accept\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"br403\" pkttype != unicast counter accept\n");
 #endif
     //<<
 
@@ -11286,7 +11348,7 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
         net_resp[0] = 0;
         sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
         
-        fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", net_resp, net_resp);
+        fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter accept\n", net_resp, net_resp);
         
     } while ((tok = strtok(NULL, " ")) != NULL);
 
@@ -11746,10 +11808,10 @@ static void do_ipv4_UIoverWAN_filter(FILE* fp) {
       if(strlen(current_wan_ipaddr)>0)
       {
          if (!isDefHttpPortUsed)
-            fprintf(fp, "-A PREROUTING -i %s -d %s -p tcp -m tcp --dport 80 -j DROP\n", lan_ifname,current_wan_ipaddr);
+            fprintf(fp, "add rule ip mangle PREROUTING iifname %s ip daddr %s tcp dport 80 counter drop\n", lan_ifname,current_wan_ipaddr);
 
          if (!isDefHttpsPortUsed)
-            fprintf(fp, "-A PREROUTING -i %s -d %s -p tcp -m tcp --dport 443 -j DROP\n", lan_ifname,current_wan_ipaddr);
+            fprintf(fp, "add rule ip mangle PREROUTING iifname %s ip daddr %s tcp dport 443 counter drop\n", lan_ifname,current_wan_ipaddr);
         int rc = 0;
         char buf[16] ;
         memset(buf,0,sizeof(buf));
@@ -11760,7 +11822,7 @@ static void do_ipv4_UIoverWAN_filter(FILE* fp) {
             rc = syscfg_get(NULL, "mgmt_wan_httpport", buf, sizeof(buf));
             if ( rc == 0 && buf[0] != '\0' )
             {
-                fprintf(fp, "-A PREROUTING -i %s -d %s -p tcp -m tcp --dport %s -j DROP\n", lan_ifname,current_wan_ipaddr,buf);
+                fprintf(fp, "add rule ip mangle PREROUTING iifname %s ip daddr %s tcp dport %s counter drop\n", lan_ifname,current_wan_ipaddr,buf);
             }
 
         }
@@ -11772,15 +11834,15 @@ static void do_ipv4_UIoverWAN_filter(FILE* fp) {
             rc = syscfg_get(NULL, "mgmt_wan_httpsport", buf, sizeof(buf));
             if ( rc == 0 && buf[0] != '\0' )
             {
-                fprintf(fp, "-A PREROUTING -i %s -d %s -p tcp -m tcp --dport %s -j DROP\n", lan_ifname,current_wan_ipaddr,buf);
+                fprintf(fp, "add rule ip mangle  PREROUTING iifname %s ip daddr %s tcp dport %s counter drop\n", lan_ifname,current_wan_ipaddr,buf);
             }
 
         }
       }
 
         #if defined (_COSA_BCM_ARM_)
-        fprintf(fp, "-A PREROUTING -i %s -d 192.168.100.1 -p tcp -m tcp --dport 80 -j DROP\n", lan_ifname);
-        fprintf(fp, "-A PREROUTING -i %s -d 192.168.100.1 -p tcp -m tcp --dport 443 -j DROP\n", lan_ifname);
+        fprintf(fp, "add rule ip mangle PREROUTING iifname %s ip daddr 192.168.100.1 tcp dport 80 counter drop\n", lan_ifname);
+        fprintf(fp, "add rule ip mangle PREROUTING iifname %s ip daddr 192.168.100.1 tcp dport 443 counter drop\n", lan_ifname);
         FIREWALL_DEBUG("Exiting do_ipv4_UIoverWAN_filter \n"); 
         #endif
 }
@@ -11803,30 +11865,30 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    /*
     * raw
     */
-   fprintf(raw_fp, "*raw\n");
-   fprintf(raw_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(raw_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
-   fprintf(raw_fp, ":%s - [0:0]\n", "xlog_drop_lanattack");
-   fprintf(raw_fp, ":%s - [0:0]\n", "prerouting_ephemeral");
-   fprintf(raw_fp, ":%s - [0:0]\n", "output_ephemeral");
-   fprintf(raw_fp, ":%s - [0:0]\n", "prerouting_raw");
+   fprintf(raw_fp, "add table ip raw\n");
+   fprintf(raw_fp, "add chain ip raw %s { type filter hook prerouting priority 0 ; policy accept ; }\n", "PREROUTING");
+   fprintf(raw_fp, "add chain ip raw %s { type filter hook output priority 0 ; policy accept ; }\n", "OUTPUT");
+   fprintf(raw_fp, "add chain ip raw %s\n", "xlog_drop_lanattack");
+   fprintf(raw_fp, "add chain ip raw %s\n", "prerouting_ephemeral");
+   fprintf(raw_fp, "add chain ip raw %s\\n", "output_ephemeral");
+   fprintf(raw_fp, "add chain ip raw %s\n", "prerouting_raw");
 #if defined(CONFIG_KERNEL_NETFILTER_XT_TARGET_CT)
    if (AutoConntrackHelperDisabled()) {
-       fprintf(raw_fp, ":%s - [0:0]\n", "lan2wan_helpers");
+       fprintf(raw_fp, "add chain ip raw %s\n", "lan2wan_helpers");
    }
 #endif
 
-   fprintf(raw_fp, ":%s - [0:0]\n", "output_raw");
-   fprintf(raw_fp, ":%s - [0:0]\n", "prerouting_nowan");
-   fprintf(raw_fp, ":%s - [0:0]\n", "output_nowan");
+   fprintf(raw_fp, "add chain ip raw %s\n", "output_raw");
+   fprintf(raw_fp, "add chain ip raw %s\n", "prerouting_nowan");
+   fprintf(raw_fp, "add chain ip raw %s\n", "output_nowan");
  
 #if !defined(_BWG_PRODUCT_REQ_)
-   fprintf(raw_fp, "-A PREROUTING -j prerouting_ephemeral\n");
-   fprintf(raw_fp, "-A OUTPUT -j output_ephemeral\n");
-   fprintf(raw_fp, "-A PREROUTING -j prerouting_raw\n");
-   fprintf(raw_fp, "-A OUTPUT -j output_raw\n");
-   fprintf(raw_fp, "-A PREROUTING -j prerouting_nowan\n");
-   fprintf(raw_fp, "-A OUTPUT -j output_nowan\n");
+   fprintf(raw_fp, "add rule ip raw PREROUTING jump prerouting_ephemeral\n");
+   fprintf(raw_fp, "add rule ip raw OUTPUT jump output_ephemeral\n");
+   fprintf(raw_fp, "add rule ip raw PREROUTING jump prerouting_raw\n");
+   fprintf(raw_fp, "add rule ip raw OUTPUT jump output_raw\n");
+   fprintf(raw_fp, "add rule ip raw PREROUTING jump prerouting_nowan\n");
+   fprintf(raw_fp, "add rule ip raw OUTPUT jump output_nowan\n");
 #endif
 
 #if defined(CONFIG_KERNEL_NETFILTER_XT_TARGET_CT)
@@ -11834,7 +11896,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    /* The firewall can enable the helpers for valid traffic patterns explicitly. */
    if (AutoConntrackHelperDisabled()) {
        /* Enable LAN to WAN helpers for primary LAN */
-       fprintf(raw_fp, "-A prerouting_raw -i %s -j lan2wan_helpers\n", lan_ifname);
+       fprintf(raw_fp, "add rule ip raw prerouting_raw iifname %s counter jump lan2wan_helpers\n", lan_ifname);
 
        /* Enable LAN to WAN helpers for multinet LANs */
        prepare_multinet_prerouting_raw(raw_fp); 
@@ -11844,27 +11906,27 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    /*
     * mangle
     */
-   fprintf(mangle_fp, "*mangle\n");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
+   fprintf(mangle_fp, "add table ip mangle\n");
+   fprintf(mangle_fp, "add chain ip mangle PREROUTING { type filter hook prerouting priority -150; policy accept; }\n");
+   fprintf(mangle_fp, "add chain ip mangle POSTROUTING { type filter hook postrouting priority -150; policy accept; }\n");
+   fprintf(mangle_fp, "add chain ip mangle OUTPUT { type route hook output priority -150; policy accept; }\n");
 #ifdef CONFIG_BUILD_TRIGGER
 #ifndef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(mangle_fp, ":%s - [0:0]\n", "prerouting_trigger");
+   fprintf(mangle_fp, "add chain ip mangle %s\n", "prerouting_trigger");
 #endif
 #endif
-   fprintf(mangle_fp, ":%s - [0:0]\n", "prerouting_qos");
-   fprintf(mangle_fp, ":%s - [0:0]\n", "postrouting_qos");
-   fprintf(mangle_fp, ":%s - [0:0]\n", "postrouting_lan2lan");
+   fprintf(mangle_fp, "add chain ip mangle prerouting_qos\n");
+   fprintf(mangle_fp, "add chain ip mangle postrouting_qos\n");
+   fprintf(mangle_fp, "add chain ip mangle postrouting_lan2lan\n");
 #ifdef _HUB4_PRODUCT_REQ_
 #ifdef HUB4_BFD_FEATURE_ENABLED
-   fprintf(mangle_fp, ":%s - [0:0]\n", IPOE_HEALTHCHECK);
-   fprintf(mangle_fp, "-I PREROUTING -j %s\n", IPOE_HEALTHCHECK);
+   fprintf(mangle_fp, "add chain ip mangle %s\n", IPOE_HEALTHCHECK);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING jump %s\n", IPOE_HEALTHCHECK);
 #endif
 #ifdef HUB4_SELFHEAL_FEATURE_ENABLED
-   fprintf(mangle_fp, ":%s - [0:0]\n", HTTP_HIJACK_DIVERT);
-   fprintf(mangle_fp, ":%s - [0:0]\n", SELFHEAL);
-   fprintf(mangle_fp, "-A PREROUTING -j %s\n", SELFHEAL);
+   fprintf(mangle_fp, "add chain ip mangle %s\n", HTTP_HIJACK_DIVERT);
+   fprintf(mangle_fp, "add chain ip mangle %s\n", SELFHEAL);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING jump %s\n", SELFHEAL);
 #endif
 #endif
    prepare_lld_dscp_rules(mangle_fp);
@@ -11876,32 +11938,32 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
 #ifdef CONFIG_BUILD_TRIGGER
 #ifndef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(mangle_fp, "-A PREROUTING -j prerouting_trigger\n");
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING jump prerouting_trigger\n");
 #endif
 #endif
 
-   fprintf(mangle_fp, "-A PREROUTING -j prerouting_qos\n");
-   fprintf(mangle_fp, "-A POSTROUTING -j postrouting_qos\n");
-   fprintf(mangle_fp, "-A POSTROUTING -j postrouting_lan2lan\n");
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING counter jump prerouting_qos\n");
+   fprintf(mangle_fp, "add rule ip mangle POSTROUTING counter jump postrouting_qos\n");
+   fprintf(mangle_fp, "add rule ip mangle POSTROUTING counter jump postrouting_lan2lan\n");
 
 #ifdef _COSA_INTEL_XB3_ARM_
-   fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",current_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",ecm_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",emta_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",current_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",ecm_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",emta_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p udp -m conntrack --ctstate NEW -m limit --limit 200/sec --limit-burst 100 -j ACCEPT\n",current_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p udp -m conntrack --ctstate NEW -m limit --limit 200/sec --limit-burst 100 -j ACCEPT\n",ecm_wan_ifname);
-   fprintf(mangle_fp, "-A PREROUTING -i %s -p udp -m conntrack --ctstate NEW -m limit --limit 200/sec --limit-burst 100 -j ACCEPT\n",emta_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s ct state invalid drop\n",current_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s ct state invalid drop\n",ecm_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s ct state invalid drop\n",emta_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s tcp flags \& \(fin|syn|rst|ack\) == syn ct state new drop\n",current_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s tcp flags \& \(fin|syn|rst|ack\) == syn ct state new drop\n",ecm_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s tcp flags \& \(fin|syn|rst|ack\) == syn ct state new drop\n",emta_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s udp ct state new limit rate 200/second burst 100 packets accept\n",current_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s udp ct state new limit rate 200/second burst 100 packets accept\n",ecm_wan_ifname);
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING iifname %s udp ct state new limit rate 200/second burst 100 packets accept\n",emta_wan_ifname);
 #endif
    /*
     * nat
     */
-   fprintf(nat_fp, "*nat\n");
-   fprintf(nat_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(nat_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
-   fprintf(nat_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
+   fprintf(nat_fp, "add table ip nat\n");
+   fprintf(nat_fp, "add chain ip nat PREROUTING { type nat hook prerouting priority -100; policy accept; }\n");
+   fprintf(nat_fp, "add chain ip nat POSTROUTING { type nat hook postrouting priority 100; policy accept; }\n");
+   fprintf(nat_fp, "add chain ip nat OUTPUT { type nat hook output priority -100; policy accept; }\n");
 
 #if defined(FEATURE_SUPPORT_RADIUSGREYLIST) && (defined(_COSA_INTEL_XB3_ARM_) || defined(_XB6_PRODUCT_REQ_) && !defined(_XB7_PRODUCT_REQ_))
     /*
@@ -11918,10 +11980,10 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
         {
            FIREWALL_DEBUG("Open the port 3799 in WAN interface for RADIUS GreyList Support\n");
 #if defined(_COSA_INTEL_XB3_ARM_)
-           fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 3799 -j DNAT --to 192.168.251.254\n",current_wan_ifname);
+           fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s udp dport 3799 dnat to 192.168.251.254\n",current_wan_ifname);
 #endif
 #if (defined(_XB6_PRODUCT_REQ_) && !defined(_XB7_PRODUCT_REQ_))
-	   fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 3799 -j DNAT --to 192.168.147.100\n",current_wan_ifname);
+	   fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s udp dport 3799 dnat to 192.168.147.100\n",current_wan_ifname);
 #endif
         }
         else
@@ -11946,25 +12008,25 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #if defined (SR300_FEATURE_SELFHEAL) || defined (HUB4_FEATURE_SELFHEAL)
    fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_selfheal_redirect");
 #endif
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_ephemeral");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_fromwan");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_mgmt_override");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_plugins");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_fromwan_todmz");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_fromlan");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_devices");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_redirect");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_ephemeral");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_fromwan");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_mgmt_override");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_plugins");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_fromwan_todmz");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_fromlan");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_devices");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_redirect");
 #ifdef CONFIG_BUILD_TRIGGER
 #ifdef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_fromlan_trigger");
-   fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_fromwan_trigger");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_fromlan_trigger");
+   fprintf(nat_fp, "add chain ip nat %s\n", "prerouting_fromwan_trigger");
 #endif
 #endif
 
-   fprintf(nat_fp, ":%s - [0:0]\n", "postrouting_towan");
-   fprintf(nat_fp, ":%s - [0:0]\n", "postrouting_tolan");
-   fprintf(nat_fp, ":%s - [0:0]\n", "postrouting_plugins");
-   fprintf(nat_fp, ":%s - [0:0]\n", "postrouting_ephemeral");
+   fprintf(nat_fp, "add chain ip nat %s\n", "postrouting_towan");
+   fprintf(nat_fp, "add chain ip nat %s\n", "postrouting_tolan");
+   fprintf(nat_fp, "add chain ip nat %s\n", "postrouting_plugins");
+   fprintf(nat_fp, "add chain ip nat %s\n", "postrouting_ephemeral");
 
 #if defined(_COSA_BCM_MIPS_)
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-in %s -j ACCEPT\n", emta_wan_ifname);
@@ -11990,70 +12052,70 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
 
 
-   fprintf(nat_fp, "-A PREROUTING -j prerouting_ephemeral\n");
-   fprintf(nat_fp, "-A PREROUTING -j prerouting_mgmt_override\n");
-   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromlan\n", lan_ifname);
-   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_devices\n", lan_ifname);    
+   fprintf(nat_fp, "add rule ip nat PREROUTING counter jump prerouting_ephemeral\n");
+   fprintf(nat_fp, "add rule ip nat PREROUTING counter jump prerouting_mgmt_override\n");
+   fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_fromlan\n", lan_ifname);
+   fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_devices\n", lan_ifname);    
 
    //RDKB-25069 - Lan Admin page should able to access from connected clients.
-   fprintf(nat_fp, "-A prerouting_redirect -i %s -p tcp --dport 443 -d %s -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr,lan_ipaddr);
+   fprintf(nat_fp, "add rule ip nat prerouting_redirect iifname %s ip daddr %s tcp dport 443 counter dnat to %s\n",lan_ifname,lan_ipaddr,lan_ipaddr);
      
    syscfg_set(NULL, "HTTP_Server_IP", lan_ipaddr);
-   fprintf(nat_fp, "-A prerouting_redirect -p tcp --dport 80 -j DNAT --to-destination %s:21515\n",lan_ipaddr);
+   fprintf(nat_fp, "add rule ip nat prerouting_redirect tcp dport 80 counter dnat to %s:21515\n",lan_ipaddr);
 
    syscfg_set(NULL, "HTTPS_Server_IP", lan_ipaddr);
-   fprintf(nat_fp, "-A prerouting_redirect -p tcp --dport 443 -j DNAT --to-destination %s:21515\n",lan_ipaddr);
+   fprintf(nat_fp, "add rule ip nat prerouting_redirect tcp dport 443 counter dnat to %s:21515\n",lan_ipaddr);
 
    syscfg_set(NULL, "Default_Server_IP", lan_ipaddr);
-   fprintf(nat_fp, "-A prerouting_redirect -p tcp -j DNAT --to-destination %s:21515\n",lan_ipaddr);
-   fprintf(nat_fp, "-A prerouting_redirect -p udp -m multiport ! --dports 53,67 -j DNAT --to-destination %s:21515\n",lan_ipaddr);
+   fprintf(nat_fp, "add rule ip nat prerouting_redirect ip protocol tcp counter dnat to %s:21515\n",lan_ipaddr);
+   fprintf(nat_fp, "add rule ip nat prerouting_redirect ip protocol udp udp dport != { 53,67} counter dnat to %s:21515\n",lan_ipaddr);
    
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
    if(isGuestNetworkEnabled) {
-       fprintf(nat_fp, ":%s - [0:0]\n", "guestnet_walled_garden");
-       fprintf(nat_fp, ":%s - [0:0]\n", "guestnet_allow_list");
-       fprintf(nat_fp, "-A guestnet_walled_garden -j guestnet_allow_list\n");
-       fprintf(nat_fp, "-A PREROUTING -s %s/%s -j guestnet_walled_garden\n", guest_network_ipaddr, guest_network_mask);
+       fprintf(nat_fp, "add chain ip nat %s\n", "guestnet_walled_garden");
+       fprintf(nat_fp, "add chain ip nat %s\n", "guestnet_allow_list");
+       fprintf(nat_fp, "add rule ip nat guestnet_walled_garden jump guestnet_allow_list\n");
+       fprintf(nat_fp, "add rule ip nat PREROUTING ip saddr %s/%s jump guestnet_walled_garden\n", guest_network_ipaddr, guest_network_mask);
    }
    
-   fprintf(nat_fp, ":%s - [0:0]\n", "device_based_parcon");
-   fprintf(nat_fp, ":%s - [0:0]\n", "parcon_allow_list");
-   fprintf(nat_fp, ":%s - [0:0]\n", "parcon_walled_garden");
-   fprintf(nat_fp, "-A device_based_parcon -j parcon_allow_list\n");
-   fprintf(nat_fp, "-A device_based_parcon -j parcon_walled_garden\n");
-   fprintf(nat_fp, "-A prerouting_fromlan -j device_based_parcon\n");
+   fprintf(nat_fp, "add chain ip nat %s\n", "device_based_parcon");
+   fprintf(nat_fp, "add chain ip nat %s\n", "parcon_allow_list");
+   fprintf(nat_fp, "add chain ip nat %s\n", "parcon_walled_garden");
+   fprintf(nat_fp, "add rule ip nat device_based_parcon jump parcon_allow_list\n");
+   fprintf(nat_fp, "add rule ip nat device_based_parcon jump parcon_walled_garden\n");
+   fprintf(nat_fp, "add rule ip nat prerouting_fromlan jump device_based_parcon\n");
 #endif
 #ifdef  CONFIG_CISCO_PARCON_WALLED_GARDEN
-   fprintf(nat_fp, ":%s - [0:0]\n", "managedsite_based_parcon");
-//   fprintf(nat_fp, ":%s - [0:0]\n", "parcon_allow_list");
-   fprintf(nat_fp, ":%s - [0:0]\n", "parcon_walled_garden");
-//   fprintf(nat_fp, "-A device_based_parcon -j parcon_allow_list\n");
-//   fprintf(nat_fp, "-A device_based_parcon -j parcon_walled_garden\n");
+   fprintf(nat_fp, "add chain ip nat %s\n", "managedsite_based_parcon");
+//   fprintf(nat_fp,"add chain ip nat %s\n", "parcon_allow_list");
+   fprintf(nat_fp, "add chain ip nat %s\n", "parcon_walled_garden");
+//   fprintf(nat_fp, "add rule ip nat device_based_parcon jump parcon_allow_list\n");
+//   fprintf(nat_fp, "add rule ip nat device_based_parcon jump parcon_walled_garden\n");
 #endif
 
 #if (defined(FEATURE_MAPT) && defined(NAT46_KERNEL_SUPPORT)) || defined(FEATURE_SUPPORT_MAPT_NAT46)
    if (isMAPTReady)
    {
-      fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan\n",NAT46_INTERFACE );
+      fprintf(nat_fp,"add rule ip nat PREROUTING iifname %s jump prerouting_fromwan\n",NAT46_INTERFACE );
    }
    else // Add erouter0 prerouting_fromwan chain for 'Dual Stack' line only
 #endif //FEATURE_MAPT
-   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan\n", current_wan_ifname);
+   fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_fromwan\n", current_wan_ifname);
    prepare_multinet_prerouting_nat(nat_fp);
 #ifdef CONFIG_BUILD_TRIGGER
 #ifdef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(nat_fp, "-A prerouting_fromlan -j prerouting_fromlan_trigger\n");
-   fprintf(nat_fp, "-A prerouting_fromwan -j prerouting_fromwan_trigger\n");
+   fprintf(nat_fp, "add rule ip nat prerouting_fromlan counter jump prerouting_fromlan_trigger\n");
+   fprintf(nat_fp, "add rule ip nat prerouting_fromwan counter jump prerouting_fromwan_trigger\n");
 #endif
 #endif
-   fprintf(nat_fp, "-A PREROUTING -j prerouting_plugins\n");
+   fprintf(nat_fp, "add rule ip nat PREROUTING counter jump prerouting_plugins\n");
 
 #if defined (FEATURE_MAPT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
 #if defined(NAT46_KERNEL_SUPPORT) || defined (FEATURE_SUPPORT_MAPT_NAT46)
    if (isMAPTReady)
    {
-       fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan_todmz\n", NAT46_INTERFACE);
-       fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_tolan\n", NAT46_INTERFACE);
+       fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_fromwan_todmz\n", NAT46_INTERFACE);
+       fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_tolan\n", NAT46_INTERFACE);
        {
            unsigned int mapt_config_ratio = 0;
            char mapt_config_ratio_str[64] = {0};
@@ -12076,7 +12138,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #ifdef FEATURE_MAPT_DEBUG
                    LOG_PRINT_MAIN("CONFIGURING WAN POSTROUTING \n",mapt_config_ratio);
 #endif
-                   fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_towan\n", NAT46_INTERFACE);
+                   fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_tolan\n", NAT46_INTERFACE);
                }
                else
                {
@@ -12091,37 +12153,37 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #endif //NAT46_KERNEL_SUPPORT
    if (!isMAPTReady)
    {   // Add erouter0 prerouting_fromwan_todmz chain for 'Dual Stack' line only
-       fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan_todmz\n", current_wan_ifname);
-       fprintf(nat_fp, "-A POSTROUTING -j postrouting_ephemeral\n");
+       fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_fromwan_todmz\n", current_wan_ifname);
+       fprintf(nat_fp, "add rule ip nat POSTROUTING counter jump postrouting_ephemeral\n");
        // This breaks emta DNS routing on XF3. We may need some special rule here.
-       fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_towan\n", current_wan_ifname);
+       fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_towan\n", current_wan_ifname);
    }
 #endif // FEATURE_MAPT
 
 #if !defined(FEATURE_MAPT) || !defined(_HUB4_PRODUCT_REQ_)
-   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan_todmz\n", current_wan_ifname);
-   fprintf(nat_fp, "-A POSTROUTING -j postrouting_ephemeral\n");
+   fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s counter jump prerouting_fromwan_todmz\n", current_wan_ifname);
+   fprintf(nat_fp, "add rule ip nat POSTROUTING counter jump postrouting_ephemeral\n");
 // This breaks emta DNS routing on XF3. We may need some special rule here.
-   fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_towan\n", current_wan_ifname);
+   fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_towan\n", current_wan_ifname);
 #endif //_HUB4_PRODUCT_REQ_ ENDS
 
-   fprintf(nat_fp, "-A POSTROUTING -o %s -j postrouting_tolan\n", lan_ifname);
+   fprintf(nat_fp, "add rule ip nat POSTROUTING oifname %s counter jump postrouting_tolan\n", lan_ifname);
    prepare_multinet_postrouting_nat(nat_fp);
-   fprintf(nat_fp, "-A POSTROUTING -j postrouting_plugins\n");
+   fprintf(nat_fp, "add rule ip nat POSTROUTING counter jump postrouting_plugins\n");
 #ifdef _HUB4_PRODUCT_REQ_
 #ifdef HUB4_BFD_FEATURE_ENABLED
-   fprintf(nat_fp, ":%s - [0:0]\n", IPOE_HEALTHCHECK);
-   fprintf(nat_fp, "-I PREROUTING -j %s\n", IPOE_HEALTHCHECK);
+   fprintf(nat_fp, "add chain ip nat %s\n", IPOE_HEALTHCHECK);
+   fprintf(nat_fp, "insert rule ip nat PREROUTING jump %s\n", IPOE_HEALTHCHECK);
 #endif //HUB4_BFD_FEATURE_ENABLED
 #endif //_HUB4_PRODUCT_REQ_
 
    /*
     * filter
     */
-   fprintf(filter_fp, "*filter\n");
-   fprintf(filter_fp, ":%s DROP [0:0]\n", "INPUT");
-   fprintf(filter_fp, ":%s ACCEPT [0:0]\n", "FORWARD");
-   fprintf(filter_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
+   fprintf(filter_fp, "add table ip filter\n");
+   fprintf(filter_fp, "add chain ip filter INPUT { type filter hook input priority 0; policy drop; }\n");
+   fprintf(filter_fp, "add chain ip filter FORWARD { type filter hook forward priority 0; policy accept; }\n");
+   fprintf(filter_fp, "add chain ip filter %s { type filter hook output priority 0; policy accept; }\n", "OUTPUT");
 
 #if !(defined(_COSA_INTEL_XB3_ARM_) || defined(_COSA_BCM_MIPS_))
     prepare_rabid_rules(filter_fp, mangle_fp, IP_V4);
@@ -12131,191 +12193,192 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
 #ifdef INTEL_PUMA7
    //Avoid blocking packets at the Intel NIL layer
-   fprintf(filter_fp, "-A FORWARD -i a-mux -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter FORWARD iifname \"a-mux\" counter accept\n");
 #endif
 #if defined(INTEL_PUMA7) || defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)
-   fprintf(filter_fp, "-A INPUT -i host0 -s 192.168.147.0/255.255.255.0 -j ACCEPT\n");
-   fprintf(filter_fp, "-A OUTPUT -o host0 -d 192.168.147.0/255.255.255.0 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"host0\" ip saddr 192.168.147.0/24 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT oifname \"host0\" ip daddr 192.168.147.0/24 counter accept\n");
 #endif
 #ifdef _COSA_INTEL_XB3_ARM_
-   fprintf(filter_fp, "-A OUTPUT -p icmp -m icmp --icmp-type 3 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT icmp type destination-unreachable counter drop\n");
 #endif
-   fprintf(filter_fp, "-A OUTPUT -o lo -p tcp -m tcp --sport 49152:49153 -j ACCEPT\n");
-   fprintf(filter_fp, "-A OUTPUT ! -o brlan0 -p tcp -m tcp --sport 49152:49153 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT oifname \"lo\" tcp sport 49152-49153 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT oifname != \"brlan0\" tcp sport 49152-49153 counter drop\n");
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
-   fprintf(filter_fp, ":%s - [0:0]\n", "pp_disabled");
+   fprintf(filter_fp, "add chain ip filter %s\n", "pp_disabled");
    if(isGuestNetworkEnabled) {
-       fprintf(filter_fp, "-A pp_disabled -s %s/%s -p tcp -m state --state ESTABLISHED -m connbytes --connbytes 0:5 --connbytes-dir original --connbytes-mode packets -j GWMETA --dis-pp\n", guest_network_ipaddr, guest_network_mask);
-       fprintf(filter_fp, "-A pp_disabled -d %s/%s -p tcp -m state --state ESTABLISHED -m connbytes --connbytes 0:5 --connbytes-dir reply --connbytes-mode packets -j GWMETA --dis-pp\n", guest_network_ipaddr, guest_network_mask);
+       fprintf(filter_fp, "add rule ip filter pp_disabled ip saddr %s/%s tcp ct state established ct bytes 0-5 packets jump GWMETA set dis-pp\n", guest_network_ipaddr, guest_network_mask);
+       fprintf(filter_fp, "add rule ip filter pp_disabled ip daddr %s/%s tcp ct state established ct bytes 0-5 packets jump GWMETA set dis-pp\n", guest_network_ipaddr, guest_network_mask);
    }
 
-   fprintf(filter_fp, "-A pp_disabled -p udp --dport 53 -j GWMETA --dis-pp\n");
-   fprintf(filter_fp, "-A pp_disabled -p udp --sport 53 -j GWMETA --dis-pp\n");
-   fprintf(filter_fp, "-A FORWARD -j pp_disabled\n");
+   fprintf(filter_fp, "add rule ip filter pp_disabled udp dport 53 counter jump GWMETA set --dis-pp\n");
+   fprintf(filter_fp, "add rule ip filter pp_disabled udp sport 53 counter jump GWMETA set --dis-pp\n");
+   fprintf(filter_fp, "add rule ip filter FORWARD counter jump pp_disabled\n");
 #endif
 
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan");
    
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_dnsq_intercept"); //dns query nfqueue handler rules
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_httpget_intercept"); //http nfqueue handler rules
-   fprintf(filter_fp, ":%s - [0:0]\n", "parcon_allow_list");
-   fprintf(filter_fp, "-A lan2wan_httpget_intercept -j parcon_allow_list\n");
-   fprintf(filter_fp, "-A lan2wan -p tcp --dport 80 -j lan2wan_httpget_intercept\n");
-   fprintf(filter_fp, "-A lan2wan -p udp --dport 53 -j lan2wan_dnsq_intercept\n");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_dnsq_intercept"); //dns query nfqueue handler rules
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_httpget_intercept"); //http nfqueue handler rules
+   fprintf(filter_fp, "add chain ip filter %s\n", "parcon_allow_list");
+   fprintf(filter_fp, "add rule ip filter lan2wan_httpget_intercept counter jump parcon_allow_list\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan tcp dport 80 counter jump lan2wan_httpget_intercept\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan udp dport 53 counter jump lan2wan_dnsq_intercept\n");
 #endif
 
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_misc");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_misc");
 #ifdef CONFIG_BUILD_TRIGGER
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_triggers");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_triggers");
 #endif
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_disable");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_disable");
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_staticip");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_staticip");
 #endif
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_forwarding_accept");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_dmz_accept");
-   //fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_webfilters");
-   //fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_iap");
-   //fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_plugins");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_pc_device");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_pc_site");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_pc_service");
-   //fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan_iot_allow");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_forwarding_accept");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_dmz_accept");
+   //fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_webfilters");
+   //fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_iap");
+   //fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_plugins");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_pc_device");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_pc_site");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_pc_service");
+   //fprintf(filter_fp, "add chain ip filter %s\n", "lan2wan_iot_allow");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan");
 #ifdef CONFIG_CISCO_PARCON_WALLED_GARDEN 
-//    fprintf(filterFp, ":lan2wan_dnsq_nfqueue - [0:0]\n");
-//    fprintf(fp, ":lan2wan_http_nfqueue - [0:0]\n");
-    fprintf(filter_fp, ":wan2lan_dnsr_nfqueue - [0:0]\n");
+//    fprintf(filterFp, "add chain ip filter lan2wan_dnsq_nfqueue\n");
+//    fprintf(fp, "add chain ip filter lan2wan_http_nfqueue\n");
+    fprintf(filter_fp, "add chain ip filter wan2lan_dnsr_nfqueue\n");
 #endif
 
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_dns_intercept");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_dns_intercept");
 #endif
 
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_disabled");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_disabled");
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_staticip_pm");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_staticip");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_staticip_post");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_staticip_pm");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_staticip");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_staticip_post");
 #endif
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_forwarding_accept");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_misc");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_accept");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_plugins");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_nonat");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_dmz");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_iot_allow");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_forwarding_accept");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_misc");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_accept");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_plugins");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_nonat");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_dmz");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_iot_allow");
 #ifdef CONFIG_BUILD_TRIGGER
 #ifdef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2lan_trigger");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2lan_trigger");
 #endif
 #endif
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2self");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2self_by_wanip");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2self_mgmt");
-   fprintf(filter_fp, ":%s - [0:0]\n", "host_detect");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lanattack");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lan2self_plugins");
-   fprintf(filter_fp, ":%s - [0:0]\n", "self2lan");
-   fprintf(filter_fp, ":%s - [0:0]\n", "self2lan_plugins");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2self");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2self_by_wanip");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2self_mgmt");
+   fprintf(filter_fp, "add chain ip filter %s\n", "host_detect");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lanattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lan2self_plugins");
+   fprintf(filter_fp, "add chain ip filter %s\n", "self2lan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "self2lan_plugins");
 #if !defined (NO_MOCA_FEATURE_SUPPORT)
-   fprintf(filter_fp, ":%s - [0:0]\n", "moca_isolation");
+   fprintf(filter_fp, "add chain ip filter %s\n", "moca_isolation");
 #endif
    //>>DOS
 #ifdef _COSA_INTEL_XB3_ARM_
-   fprintf(filter_fp, ":%s - [0:0]\n", "wandosattack");
-   fprintf(filter_fp, ":%s - [0:0]\n", "mtadosattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wandosattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "mtadosattack");
 #endif
    //<<DOS
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2self");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2self_mgmt");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2self_ports");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wanattack");
-   fprintf(filter_fp, ":%s - [0:0]\n", "wan2self_allow");
-   fprintf(filter_fp, ":%s - [0:0]\n", "lanhosts");
-   fprintf(filter_fp, ":%s - [0:0]\n", "general_input");
-   fprintf(filter_fp, ":%s - [0:0]\n", "general_output");
-   fprintf(filter_fp, ":%s - [0:0]\n", "general_forward");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_accept_lan2wan");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_accept_wan2lan");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_accept_wan2self");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_wan2lan");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_lan2wan");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_wan2self");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_wanattack");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_lan2self");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_lanattack");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlogdrop");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlogreject");
-   fprintf(filter_fp, ":%s - [0:0]\n", "xlog_drop_lan2wan_misc");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2self");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2self_mgmt");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2self_ports");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wanattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "wan2self_allow");
+   fprintf(filter_fp, "add chain ip filter %s\n", "lanhosts");
+   fprintf(filter_fp, "add chain ip filter %s\n", "general_input");
+   fprintf(filter_fp, "add chain ip filter %s\n", "general_output");
+   fprintf(filter_fp, "add chain ip filter %s\n", "general_forward");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_accept_lan2wan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_accept_wan2lan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_accept_wan2self");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_wan2lan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_lan2wan");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_wan2self");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_wanattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_lan2self");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_lanattack");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlogdrop");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlogreject");
+   fprintf(filter_fp, "add chain ip filter %s\n", "xlog_drop_lan2wan_misc");
 #ifdef _HUB4_PRODUCT_REQ_
 #ifdef HUB4_BFD_FEATURE_ENABLED
-   fprintf(filter_fp, ":%s - [0:0]\n", IPOE_HEALTHCHECK);
-   fprintf(filter_fp, "-I INPUT -j %s\n", IPOE_HEALTHCHECK);
+   fprintf(filter_fp, "add chain ip filter %s\n", IPOE_HEALTHCHECK);
+   fprintf(filter_fp, "insert rule ip filter INPUT counter jump %s\n", IPOE_HEALTHCHECK);
 #endif //HUB4_BFD_FEATURE_ENABLED
 #endif //_HUB4_PRODUCT_REQ_
 
    if(isComcastImage) {
        //tr69 chains for logging and filtering
-       fprintf(filter_fp, ":%s - [0:0]\n", "LOG_TR69_DROP");
-       fprintf(filter_fp, ":%s - [0:0]\n", "tr69_filter");
-       fprintf(filter_fp, "-A INPUT -p tcp -m tcp --dport 7547 -j tr69_filter\n");
+       fprintf(filter_fp, "add chain ip filter %s\n", "LOG_TR69_DROP");
+       fprintf(filter_fp, "add chain ip filter %s\n", "tr69_filter");
+       fprintf(filter_fp, "add rule ip filter INPUT tcp dport 7547 counter jump tr69_filter\n");
    }
 #ifdef _COSA_INTEL_XB3_ARM_
-   fprintf(filter_fp, "-A INPUT -p icmp -m state --state ESTABLISHED -m limit --limit 5/sec --limit-burst 10 -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -p icmp -m state --state ESTABLISHED -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter INPUT ip protocol icmp ct state established  limit rate 5/second burst 10 packets counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT ip protocol icmp ct state established  counter drop\n");
 #endif
 
    do_openPorts(filter_fp);
 
-   fprintf(filter_fp, ":%s - [0:0]\n", "LOG_SSH_DROP");
-   fprintf(filter_fp, ":%s - [0:0]\n", "SSH_FILTER");
+   fprintf(filter_fp, "add chain ip filter %s\n", "LOG_SSH_DROP");
+   fprintf(filter_fp, "add chain ip filter %s\n", "SSH_FILTER");
 
    if(bEthWANEnable)
    {
            //ETH WAN is TC XB6 exclusive feature
             if (strcmp(current_wan_ifname, default_wan_ifname ) == 0)
             {
-              fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", current_wan_ifname);
+              fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", current_wan_ifname);
             }
             else
             {
-              fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", default_wan_ifname);
+              fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", default_wan_ifname);
             }
    }
    else if (erouterSSHEnable)  // Applicable only for PUMA7 platforms
    {
-       fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n",current_wan_ifname);
-       fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", ecm_wan_ifname);
+       fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n",current_wan_ifname);
+       fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", ecm_wan_ifname);
    }
    else {
        if (isEponEnable) 
-           fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j DROP\n", ecm_wan_ifname);
+           fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter drop\n", ecm_wan_ifname);
        else
          {
             if (strcmp(current_wan_ifname, default_wan_ifname ) == 0)
             {
-               fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", ecm_wan_ifname);
-               fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", current_wan_ifname);
+               fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", ecm_wan_ifname);
+               fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", current_wan_ifname);
             }
             else
             {
-               fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 22 -j SSH_FILTER\n", default_wan_ifname);
+               fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 22 counter jump SSH_FILTER\n", default_wan_ifname);
             }
          }
    }
 
    //SNMPv3 chains for logging and filtering
-   fprintf(filter_fp, ":%s - [0:0]\n", "SNMPDROPLOG");
-   fprintf(filter_fp, ":%s - [0:0]\n", "SNMP_FILTER");
+   fprintf(filter_fp, "add chain ip filter %s\n", "SNMPDROPLOG");
+   fprintf(filter_fp, "add chain ip filter %s\n", "SNMP_FILTER");
    //Adding 10163 port to suport SNMPv3 SHA-256
-   fprintf(filter_fp, "-A INPUT -p udp -m udp --match multiport --dports 10161,10163 -j SNMP_FILTER\n");
+   fprintf(filter_fp, "add rule ip filter INPUT  udp dport { 10161,10163} counter jump SNMP_FILTER\n");
 
    //DROP incoming New NTP packets on erouter interface
-   fprintf(filter_fp, "-A INPUT -i %s -m state --state ESTABLISHED,RELATED -p udp --dport 123 -j ACCEPT \n", get_current_wan_ifname());
-   fprintf(filter_fp, "-A INPUT -i %s  -m state --state NEW -p udp --dport 123 -j DROP \n",get_current_wan_ifname());
-   
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s ct state related,established  udp dport 123 counter accept \n", get_current_wan_ifname());
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s ct state new  udp dport 123 counter drop \n",get_current_wan_ifname());
+  
+
    // Video Analytics Firewall rule to allow port 58081 only from LAN interface
    do_OpenVideoAnalyticsPort (filter_fp);
    
@@ -12326,23 +12389,23 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    filterPortMap(filter_fp);
 #endif
 #if defined(_COSA_BCM_ARM_) && !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
-   fprintf(filter_fp, "-A INPUT -s 172.31.255.40/32 -p tcp -m tcp --dport 9000 -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -s 172.31.255.40/32 -p udp -m udp --dport 9000 -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -p tcp -m tcp --dport 9000 -j DROP\n");
-   fprintf(filter_fp, "-A INPUT -p udp -m udp --dport 9000 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter INPUT ip saddr 172.31.255.40 tcp dport 9000 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT ip saddr 172.31.255.40 udp dport 9000 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT tcp dport 9000 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter INPUT udp dport 9000 counter drop\n");
 #endif
 
    // Allow local loopback traffic 
-   fprintf(filter_fp, "-A INPUT -i lo -s 127.0.0.0/8 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" ip saddr 127.0.0.0/8 counter accept\n");
    if (isWanReady) {
        #ifdef _COSA_FOR_BCI_ 
        if (1 == isWanPingDisable)
        {
-           fprintf(filter_fp, "-A INPUT -i %s -p icmp -m icmp --icmp-type 8 -j DROP\n",current_wan_ifname);
-           fprintf(filter_fp, "-A INPUT -i brlan0 -d %s -p icmp -m icmp --icmp-type 8 -j DROP\n",current_wan_ipaddr);
+           fprintf(filter_fp, "add rule ip filter INPUT iifname %s icmp type echo-request counter drop \n",current_wan_ifname);
+           fprintf(filter_fp, "add rule ip filter INPUT iifname \"brlan0\" ip daddr %s icmp type echo-request counter drop\n",current_wan_ipaddr);
        }
        #endif       
-      fprintf(filter_fp, "-A INPUT -p tcp -i lo -s %s -d %s -j ACCEPT\n", current_wan_ipaddr, current_wan_ipaddr);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" ip protocol tcp ip saddr %s ip daddr %s counter accept\n", current_wan_ipaddr, current_wan_ipaddr);
    }
    // since some protocols have a different ip address for the connection to the isp, and the wan
    // accept loopback to isp
@@ -12352,33 +12415,33 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
     if ('\0' != isp_connection[0] &&
         0 != strcmp("0.0.0.0", isp_connection) &&
         0 != strcmp(isp_connection, current_wan_ipaddr)) {
-      fprintf(filter_fp, "-A INPUT -p tcp -i lo -s %s -d %s -j ACCEPT\n", isp_connection, isp_connection);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" ip protocol tcp ip saddr %s ip daddr %s counter accept\n", isp_connection, isp_connection);
    }
 
-   fprintf(filter_fp, "-A INPUT -i lo -m state --state NEW -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -j general_input\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" ct state new  counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT counter jump general_input\n");
    // Rate limiting the webui-access lan side
    lan_access_set_proto(filter_fp, "80",lan_ifname);
    lan_access_set_proto(filter_fp, "443",lan_ifname);
 
    // Blocking webui access to unnecessary interfaces
-   fprintf(filter_fp, "-A INPUT -p tcp -i %s --match multiport --dport 80,443 -j ACCEPT\n",lan_ifname);
-   fprintf(filter_fp, "-A INPUT -p tcp -i %s --match multiport --dport 80,443 -j ACCEPT\n",ecm_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s ip protocol tcp tcp dport { 80,443} counter accept\n",lan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s ip protocol tcp tcp dport { 80,443} counter accept\n",ecm_wan_ifname);
    if (isCmDiagEnabled)
    {
-       fprintf(filter_fp, "-A INPUT -p tcp -i %s --match multiport --dport 80,443 -j ACCEPT\n",cmdiag_ifname);  
+       fprintf(filter_fp, "add rule ip filter INPUT iifname %s ip protocol tcp tcp dport { 80,443} counter accept\n",cmdiag_ifname);  
    }
 
    #if defined(_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_)
        #if !defined(_CBR_PRODUCT_REQ_) && !defined (_BWG_PRODUCT_REQ_) && !defined (_CBR2_PRODUCT_REQ_)
-           fprintf(filter_fp, "-A FORWARD -i %s -o privbr -p tcp -m multiport --dport 22,23,80,443 -j DROP\n",XHS_IF_NAME);
-           fprintf(filter_fp, "-A FORWARD -i %s -o privbr -p tcp -m multiport --dport 22,23,80,443 -j DROP\n",LNF_IF_NAME);
+           fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname \"privbr\" ip protocol tcp tcp dport { 22,23,80,443} counter drop\n",XHS_IF_NAME);
+           fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname \"privbr\" ip protocol tcp tcp dport { 22,23,80,443} counter drop\n",LNF_IF_NAME);
        #endif
-       fprintf(filter_fp, "-A INPUT -p tcp -i privbr --match multiport  --dport 80,443 -j ACCEPT\n");
+       fprintf(filter_fp, "add rule ip filter INPUT iifname \"privbr\" ip protocol tcp tcp dport { 80,443} counter accept\n");
    #endif
-   fprintf(filter_fp,"-A INPUT -p tcp --match multiport  --dport 80,443 -j DROP\n");
-   fprintf(filter_fp,"-A INPUT -p tcp -i brlan1 --dport 22 -j DROP\n");
-   fprintf(filter_fp,"-A INPUT -p tcp -i br106 --dport 22 -j DROP\n");
+   fprintf(filter_fp,"add rule ip filter INPUT ip protocol tcp tcp dport { 80,443} counter drop\n");
+   fprintf(filter_fp,"add rule ip filter INPUT iifname \"brlan1\" tcp dport 22 counter drop\n");
+   fprintf(filter_fp,"add rule ip filter INPUT iifname \"br106\" tcp dport 22 counter drop\n");
    int ret = 0;
    char tmpQuery[MAX_QUERY];
    memset(tmpQuery, 0, sizeof(tmpQuery));
@@ -12389,53 +12452,54 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    #endif
    if ((ret == 0) && atoi(tmpQuery) == 1)
    {
-       fprintf(filter_fp,"-A INPUT -p tcp ! -i %s --dport 8080 -j DROP\n",current_wan_ifname);
+       fprintf(filter_fp,"add rule ip filter INPUT iifname != %s tcp dport 8080 counter drop\n",current_wan_ifname);
    }
    else
    {
-       fprintf(filter_fp,"-A INPUT -p tcp  --dport 8080 -j DROP\n");
+       fprintf(filter_fp,"add rule ip filter INPUT tcp dport 8080 counter drop\n");
    }
    memset(tmpQuery, 0, sizeof(tmpQuery));
    ret =  syscfg_get(NULL, "mgmt_wan_httpsaccess", tmpQuery, sizeof(tmpQuery));
    if ((ret == 0) && atoi(tmpQuery) == 1)
    {
-       fprintf(filter_fp,"-A INPUT -i  brlan0 -p tcp --dport 8181 -j ACCEPT\n");
-       fprintf(filter_fp,"-A INPUT -p tcp ! -i %s --dport 8181 -j DROP\n",current_wan_ifname);
+       fprintf(filter_fp,"add rule ip filter INPUT iifname \"brlan0\" tcp dport 8181 counter accept\n");
+       fprintf(filter_fp,"add rule ip filter INPUT iifname != %s tcp dport 8181 counter drop\n",current_wan_ifname);
    }
    else
    {
-       fprintf(filter_fp,"-A INPUT -p tcp --dport 8181 -j DROP\n");
+       fprintf(filter_fp,"add rule ip filter INPUT tcp dport 8081 counter drop\n");
    }
 #if !defined(_HUB4_PRODUCT_REQ_)
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self_mgmt\n", ecm_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self_mgmt\n", ecm_wan_ifname);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self_mgmt\n", current_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self_mgmt\n", current_wan_ifname);
 #if !defined(_HUB4_PRODUCT_REQ_) && !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self_mgmt\n", emta_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self_mgmt\n", emta_wan_ifname);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(filter_fp, "-A INPUT -i %s -j lan2self\n", lan_ifname);
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self\n", current_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump lan2self\n", lan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self\n", current_wan_ifname);
    if ('\0' != default_wan_ifname[0] && 0 != strlen(default_wan_ifname) && 0 != strcmp(default_wan_ifname, current_wan_ifname)) {
       // even if current_wan_ifname is ppp we still want to consider default wan ifname as an interface
       // but dont duplicate
-      fprintf(filter_fp, "-A INPUT -i %s -j wan2self\n", default_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self\n", default_wan_ifname);
    }
 #if defined (WIFI_MANAGE_SUPPORTED)
    updateManageWiFiRules(bus_handle, current_wan_ifname, filter_fp);
 #endif /*WIFI_MANAGE_SUPPORTED*/
    //Add wan2self restrictions to other wan interfaces
    //ping is allowed to cm and mta inferfaces regardless the firewall level
+   //akshaya
 #if !defined(_HUB4_PRODUCT_REQ_)
-   fprintf(filter_fp, "-A INPUT -i %s -p icmp --icmp-type 8 -m limit --limit 3/second -j %s\n", ecm_wan_ifname, "xlog_accept_wan2self"); // ICMP PING
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self_ports\n", ecm_wan_ifname);
-   fprintf(filter_fp, "-A INPUT -i %s -p icmp --icmp-type 8 -m limit --limit 3/second -j %s\n", emta_wan_ifname, "xlog_accept_wan2self"); // ICMP PING
-   fprintf(filter_fp, "-A INPUT -i %s -j wan2self_ports\n", emta_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s icmp type echo-request limit rate 3/second burst 5 packets counter jump %s\n", ecm_wan_ifname, "xlog_accept_wan2self"); // ICMP PING
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self_ports\n", ecm_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s icmp type echo-request limit rate 3/second burst 5 packets counter jump %s\n", emta_wan_ifname, "xlog_accept_wan2self"); // ICMP PING
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter jump wan2self_ports\n", emta_wan_ifname);
 #endif /*_HUB4_PRODUCT_REQ_*/
-   fprintf(filter_fp, "-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter INPUT ct state related,established  counter accept\n");
 
    if (isCmDiagEnabled)
    {
-      fprintf(filter_fp, "-A INPUT -i %s -d 192.168.100.1 -j ACCEPT\n", cmdiag_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s ip daddr 192.168.100.1 counter accept\n", cmdiag_ifname);
    }
 
    if(isComcastImage)
@@ -12449,30 +12513,30 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
 #ifdef _COSA_BCM_MIPS_
     // Allow all traffic to the private interface priv0
-    fprintf(filter_fp, "-A INPUT -i priv0 -j ACCEPT\n");
+    fprintf(filter_fp, "add rule ip filter INPUT iifname \"priv0\" counter accept\n");
 #endif
 
    //Captive Portal 
    /* If both PSM and syscfg values are true then SET the DNS redirection to GW*/    
    if(isInCaptivePortal()==1 && (!rfstatus))
    {   
-      fprintf(nat_fp, "-I PREROUTING -i %s -p udp --dport 53 -j DNAT --to %s\n", lan_ifname, lan_ipaddr);
-      fprintf(nat_fp, "-I PREROUTING -i %s -p tcp --dport 53 -j DNAT --to %s\n", lan_ifname, lan_ipaddr);
+      fprintf(nat_fp, "insert rule ip nat PREROUTING iifname %s udp dport 53 counter dnat to %s\n", lan_ifname, lan_ipaddr);
+      fprintf(nat_fp, "insert rule ip nat PREROUTING iifname %s tcp dport 53 counter dnat to %s\n", lan_ifname, lan_ipaddr);
    }
 
 #if (defined(FEATURE_MAPT) && defined(NAT46_KERNEL_SUPPORT)) || defined(FEATURE_SUPPORT_MAPT_NAT46)
    if (isMAPTReady) {
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j lan2wan\n", lan_ifname, NAT46_INTERFACE);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j lan2wan\n", ETH_MESH_BRIDGE, NAT46_INTERFACE);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j wan2lan\n", NAT46_INTERFACE, lan_ifname);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j wan2lan\n", NAT46_INTERFACE, ETH_MESH_BRIDGE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan\n", lan_ifname, NAT46_INTERFACE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan\n", ETH_MESH_BRIDGE, NAT46_INTERFACE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan\n", NAT46_INTERFACE, lan_ifname);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan\n", NAT46_INTERFACE, ETH_MESH_BRIDGE);
 #ifdef FEATURE_SUPPORT_MAPT_NAT46
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j lan2wan\n", XHS_BRIDGE, NAT46_INTERFACE);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j lan2wan\n", LNF_BRIDGE, NAT46_INTERFACE);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j wan2lan\n", NAT46_INTERFACE, XHS_BRIDGE);
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j wan2lan\n", NAT46_INTERFACE, LNF_BRIDGE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan\n", XHS_BRIDGE, NAT46_INTERFACE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan\n", LNF_BRIDGE, NAT46_INTERFACE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan\n", NAT46_INTERFACE, XHS_BRIDGE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan\n", NAT46_INTERFACE, LNF_BRIDGE);
       // drop map0 loopback traffic 
-      fprintf(filter_fp, "-I FORWARD -i %s -o %s -j DROP\n", NAT46_INTERFACE, NAT46_INTERFACE);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter drop\n", NAT46_INTERFACE, NAT46_INTERFACE);
 #endif
    }
 #endif //FEATURE_MAPT
@@ -12483,8 +12547,8 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    //If SelfHeal_Enable syscfg value is TRUE then SET the DNS directions to GW.
    if (isInSelfHealMode() == 1)
    {
-       fprintf(nat_fp, "-I PREROUTING -i %s -p udp --dport 53 -j DNAT --to %s\n", lan_ifname, lan_ipaddr);
-       fprintf(nat_fp, "-I PREROUTING -i %s -p tcp --dport 53 -j DNAT --to %s\n", lan_ifname, lan_ipaddr);
+       fprintf(nat_fp, "insert rule ip nat PREROUTING iifname %s udp dport 53 counter dnat to %s\n", lan_ifname, lan_ipaddr);
+       fprintf(nat_fp, "insert rule ip nat PREROUTING iifname %s tcp dport 53 counter dnat to %s\n", lan_ifname, lan_ipaddr);
    }
 #endif //HUB4_SELFHEAL_FEATURE_ENABLED
 #endif //_HUB4_PRODUCT_REQ_
@@ -12493,38 +12557,38 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    if (ecm_wan_ifname[0])  // spare eCM wan interface from Utopia firewall
    {
       //block port 53/67/514
-      fprintf(filter_fp, "-A INPUT -i %s -p udp --dport 53 -j DROP\n", ecm_wan_ifname);
-      fprintf(filter_fp, "-A INPUT -i %s -p udp --dport 67 -j DROP\n", ecm_wan_ifname);
-      fprintf(filter_fp, "-A INPUT -i %s -p udp --dport 514 -j DROP\n", ecm_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 53 counter drop\n", ecm_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 67 counter drop\n", ecm_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 514 counter drop\n", ecm_wan_ifname);
 
-      fprintf(filter_fp, "-A INPUT -i %s -j ACCEPT\n", ecm_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter accept\n", ecm_wan_ifname);
    }
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
    if (emta_wan_ifname[0]) // spare eMTA wan interface from Utopia firewall
    {
-      fprintf(filter_fp, "-A INPUT -i %s -p udp --dport 80 -j DROP\n", emta_wan_ifname);
-      fprintf(filter_fp, "-A INPUT -i %s -p udp --dport 443 -j DROP\n", emta_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 80 counter drop\n", emta_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 443 counter drop\n", emta_wan_ifname);
 
-      fprintf(filter_fp, "-A INPUT -i %s -j ACCEPT\n", emta_wan_ifname);
+      fprintf(filter_fp, "add rule ip filter INPUT iifname %s counter accept\n", emta_wan_ifname);
    }
 #endif
 #endif /*_HUB4_PRODUCT_REQ_*/
    /* if(isProdImage) {
        do_ssh_IpAccessTable(filter_fp, "22", AF_INET, ecm_wan_ifname);
    } else {
-       fprintf(filter_fp, "-A SSH_FILTER -j ACCEPT\n");
+       fprintf(filter_fp, "add rule ip filter SSH_FILTER counter accept\n");
    } */   
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
    do_ssh_IpAccessTable(filter_fp, "22", AF_INET, ecm_wan_ifname);
 #else
-    fprintf(filter_fp, "-A SSH_FILTER -j ACCEPT\n");
+    fprintf(filter_fp, "add rule ip filter SSH_FILTER counter accept\n");
 #endif
 
    do_snmp_IpAccessTable(filter_fp, AF_INET);
-
+//aksh
 #ifdef INTEL_PUMA7
 
-   fprintf(filter_fp, "-A INPUT -i adp0.555 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"adp0.555\" counter accept\n");
 
 #endif
    prepare_multinet_filter_input(filter_fp);
@@ -12533,21 +12597,21 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
    //>>DOS
 #ifdef _COSA_INTEL_XB3_ARM_
-   //fprintf(filter_fp, "-I INPUT -i erouter0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j wandosattack\n");
-   //fprintf(filter_fp, "-I INPUT -i erouter0 -p udp -m udp -j wandosattack\n");
-   fprintf(filter_fp, "-I INPUT -i wan0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j wandosattack\n");
-   fprintf(filter_fp, "-I INPUT -i wan0 -p udp -m udp -j wandosattack\n");
-   fprintf(filter_fp, "-I INPUT -i mta0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j mtadosattack\n");
-   fprintf(filter_fp, "-I INPUT -i mta0 -p udp -m udp -j mtadosattack\n");
-   fprintf(filter_fp, "-A wandosattack -p tcp -m tcp --dport 22 -m limit --limit 25/sec --limit-burst 80 -j RETURN\n");
-   fprintf(filter_fp, "-A wandosattack -m limit --limit 25/sec --limit-burst 80 -j ACCEPT\n");
-   fprintf(filter_fp, "-A wandosattack -j DROP\n");
-   fprintf(filter_fp, "-A mtadosattack -m limit --limit 200/sec --limit-burst 100 -j ACCEPT\n");
-   fprintf(filter_fp, "-A mtadosattack -j DROP\n");
+   //fprintf(filter_fp, "insert rule ip filter INPUT iifname \"erouter0\" tcp flags & (fin|syn|rst|ack) == syn counter jump wandosattack\n");
+   //fprintf(filter_fp, "insert rule ip filter INPUT iifname \"erouter0\"  counter jump wandosattack\n");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname \"wan0\" tcp flags & (fin|syn|rst|ack) == syn counter jump wandosattack\n");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname \"wan0\"  counter jump wandosattack\n");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname \"mta0\" tcp flags & (fin|syn|rst|ack) == syn counter jump mtadosattack\n");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname \"mta0\"  counter jump mtadosattack\n");
+   fprintf(filter_fp, "add rule ip filter wandosattack tcp dport 22 limit rate 25/second burst 80 packets counter return\n");
+   fprintf(filter_fp, "add rule ip filter wandosattack limit rate 25/second burst 80 packets counter accept\n");
+   fprintf(filter_fp, "add rule ip filter wandosattack counter drop\n");
+   fprintf(filter_fp, "add rule ip filter mtadosattack limit rate 200/second burst 100 packets counter accept\n");
+   fprintf(filter_fp, "add rule ip filter mtadosattack counter drop\n");
 #endif
    //<<DOS
 
-   //fprintf(filter_fp, "-A OUTPUT -m state --state INVALID -j DROP\n");
+   //fprintf(filter_fp, "add rule ip filter OUTPUT ct state invalid  counter drop\n");
 
    /*
     * if the wan is currently unavailable, then drop any packets from lan to wan
@@ -12557,59 +12621,59 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    //snprintf(str, sizeof(str), "-I OUTPUT 1 -s 0.0.0.0 ! -d 255.255.255.255 -o %s -j DROP", current_wan_ifname);
    //fprintf(filter_fp, "%s\n", str);
 #if defined(_COSA_BCM_MIPS_)
-   fprintf(filter_fp, "-A OUTPUT -m physdev --physdev-in %s -j ACCEPT\n", emta_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter OUTPUT physdev in %s  accept\n", emta_wan_ifname);
 #endif
-   fprintf(filter_fp, "-A OUTPUT -j general_output\n");
-   fprintf(filter_fp, "-A OUTPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
-   fprintf(filter_fp, "-A OUTPUT -o %s -j self2lan\n", lan_ifname);
+   fprintf(filter_fp, "add rule ip filter OUTPUT counter jump general_output\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT ct state related,established  counter accept\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT oifname %s counter jump self2lan\n", lan_ifname);
    prepare_multinet_filter_output(filter_fp);
-   fprintf(filter_fp, "-A self2lan -j self2lan_plugins\n");
-   fprintf(filter_fp, "-A OUTPUT -m state --state NEW -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter self2lan counter jump self2lan_plugins\n");
+   fprintf(filter_fp, "add rule ip filter OUTPUT ct state new  counter accept\n");
 
 #if defined(_COSA_BCM_MIPS_)
-   fprintf(filter_fp, "-A FORWARD -m physdev --physdev-in %s -j ACCEPT\n", emta_wan_ifname);
-   fprintf(filter_fp, "-A FORWARD -m physdev --physdev-out %s -j ACCEPT\n", emta_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 2 -i br403 -o %s -j ACCEPT\n", current_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 3 -i %s -o br403 -j ACCEPT\n", current_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter FORWARD physdev in %s accept\n", emta_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter FORWARD physdev out %s accept\n", emta_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 2 iifname \"br403\" oifname %s accept\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 3 iifname %s oifname \"br403\" accept\n", current_wan_ifname);
 #endif
 
-   fprintf(filter_fp, "-A FORWARD -j general_forward\n");
-   fprintf(filter_fp, "-A FORWARD -i %s -o %s -j wan2lan\n", current_wan_ifname, lan_ifname);
-   fprintf(filter_fp, "-A FORWARD -i %s -o %s -j lan2wan\n", lan_ifname, current_wan_ifname);
+   fprintf(filter_fp, "add rule ip filter FORWARD counter jump general_forward\n");
+   fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan\n", current_wan_ifname, lan_ifname);
+   fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan\n", lan_ifname, current_wan_ifname);
    // need br0 to br0 for virtual services)
-   fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", lan_ifname, lan_ifname);
+   fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s counter accept\n", lan_ifname, lan_ifname);
    prepare_multinet_filter_forward(filter_fp);
-   fprintf(filter_fp, "-A FORWARD -j xlog_drop_wan2lan\n");
+   fprintf(filter_fp, "add rule ip filter FORWARD counter jump xlog_drop_wan2lan\n");
    
 #if !defined(_COSA_BCM_ARM_) && !defined(_PLATFORM_TURRIS_)
-   fprintf(filter_fp, "-I FORWARD 2 -i l2sd0.4090 -o %s -j ACCEPT\n", current_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 3 -i %s -o l2sd0.4090 -j ACCEPT\n", current_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 2 -i br403 -o %s -j ACCEPT\n", current_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 3 -i %s -o br403 -j ACCEPT\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 2 iifname \"l2sd0.4090\" oifname %s accept\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 3 iifname %s oifname \"l2sd0.4090\" accept\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 2 iifname \"br403\" oifname %s accept\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD position 3 iifname %s oifname \"br403\" accept\n", current_wan_ifname);
 #endif
 
 #if defined (INTEL_PUMA7) || ((defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)) && !defined(_CBR_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_)) || defined (_CBR2_PRODUCT_REQ_)
-   fprintf(filter_fp, "-I FORWARD 2 -i br403 -o %s -j ACCEPT\n", current_wan_ifname);
-   fprintf(filter_fp, "-I FORWARD 3 -i %s -o br403 -j ACCEPT\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD iifname \"br403\" oifname %s counter accept\n", current_wan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname \"br403\" counter accept\n", current_wan_ifname);
 #endif
 
 #if defined (INTEL_PUMA7) || (_COSA_INTEL_XB3_ARM_)
    //ARRISXB6-8429
-   fprintf(filter_fp, "-I FORWARD -m conntrack --ctdir original -m connbytes --connbytes 0:15 --connbytes-dir original --connbytes-mode packets -j GWMETA --dis-pp\n");
-   fprintf(filter_fp, "-I FORWARD -m conntrack --ctdir reply -m connbytes --connbytes 0:15 --connbytes-dir reply --connbytes-mode packets -j GWMETA --dis-pp\n");
+   fprintf(filter_fp, "insert rule ip filter FORWARD ct direction original ct bytes 0-15 packets jump GWMETA set dis-pp\n");
+   fprintf(filter_fp, "insert rule ip filter FORWARD ct direction reply ct bytes 0-15 packets jump GWMETA set dis-pp\n");
 #endif
 
 #if (defined(_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_))
-   fprintf(filter_fp, "-I FORWARD -d 192.168.100.1/32 -i %s -j DROP\n", lan_ifname);
-   fprintf(filter_fp, "-I FORWARD -d 172.31.255.0/24 -j DROP\n");
-   fprintf(filter_fp, "-I INPUT -d 172.31.255.0/24 -i %s -j DROP\n", lan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s ip daddr 192.168.100.1 counter drop\n", lan_ifname);
+   fprintf(filter_fp, "insert rule ip filter FORWARD ip daddr 172.31.255.0/24 counter drop\n");
+   fprintf(filter_fp, "insert rule ip filter INPUT iifname %s ip daddr 172.31.255.0/24 counter drop\n", lan_ifname);
 #endif
 
 //SKYH4-6700 - [MAP-T] To prevent Denial of service due to sufficient TCP SYN`s causing resource exhaustion.
 #if defined (FEATURE_MAPT) && defined (NAT46_KERNEL_SUPPORT)
    if(isMAPTReady)
    {
-       fprintf(filter_fp, "-I FORWARD -i %s -o %s -j DROP\n", NAT46_INTERFACE, NAT46_INTERFACE);
+       fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s drop\n", NAT46_INTERFACE, NAT46_INTERFACE);
    }
 #endif
 
@@ -12630,22 +12694,22 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
       }
       memset(iot_primaryAddress, 0, sizeof(iot_primaryAddress));
       syscfg_get(NULL, "iot_ipaddr", iot_primaryAddress, sizeof(iot_primaryAddress));
-      fprintf(filter_fp,"-A INPUT -d %s/24 -i %s -j ACCEPT\n",iot_primaryAddress,iot_ifName);
-      fprintf(filter_fp,"-A INPUT -i %s -m pkttype ! --pkt-type unicast -j ACCEPT\n",iot_ifName);
-      //fprintf(filter_fp,"-A FORWARD -i %s -o %s -j ACCEPT\n",iot_ifName,iot_ifName);
-      //fprintf(filter_fp, "-I FORWARD 2 -i %s -o %s -j lan2wan_iot_allow\n", iot_ifName,current_wan_ifname);
-      fprintf(filter_fp, "-I FORWARD 2 -i %s -o %s -j ACCEPT\n", iot_ifName,current_wan_ifname);
-      fprintf(filter_fp, "-I FORWARD 3 -i %s -o %s -j wan2lan_iot_allow\n", current_wan_ifname, iot_ifName);
+      fprintf(filter_fp," add rule ip filter INPUT iifname %s ip daddr %s/24 counter accept\n",iot_primaryAddress,iot_ifName);
+      fprintf(filter_fp,"add rule ip filter INPUT iifname %s pkttype != unicast counter accept\n",iot_ifName);
+      //fprintf(filter_fp,"insert rule ip filter FORWARD iifname %s oifname %s counter accept\n",iot_ifName,iot_ifName);
+      //fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump lan2wan_iot_allow\n", iot_ifName,current_wan_ifname);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter accept\n", iot_ifName,current_wan_ifname);
+      fprintf(filter_fp, "insert rule ip filter FORWARD iifname %s oifname %s counter jump wan2lan_iot_allow\n", current_wan_ifname, iot_ifName);
       //zqiu: R5337
       //do_lan2wan_IoT_Allow(filter_fp);
       do_wan2lan_IoT_Allow(filter_fp);
 
 #if defined (INTEL_PUMA7) || ((defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)) && !defined(_CBR_PRODUCT_REQ_)) // ARRIS XB6 ATOM, TCXB6
       // Block forwarding between bridges.
-      fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", lan_ifname, iot_ifName);
-      fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", XHS_IF_NAME, iot_ifName);
-      fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", iot_ifName, lan_ifname);
-      fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", iot_ifName, XHS_IF_NAME);
+      fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s drop\n", lan_ifname, iot_ifName);
+      fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s drop\n", XHS_IF_NAME, iot_ifName);
+      fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s drop\n", iot_ifName, lan_ifname);
+      fprintf(filter_fp, "add rule ip filter FORWARD iifname %s oifname %s drop\n", iot_ifName, XHS_IF_NAME);
 #endif
    }
 
@@ -12653,42 +12717,42 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    /***********************
     * set lan to wan subrule by order 
     * *********************/
-   fprintf(filter_fp, "-A lan2wan -j lan2wan_disable\n");
-   //fprintf(filter_fp, "-A lan2wan -i l2sd0.106 -j lan2wan_iot_allow\n");
+   fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_disable\n");
+   //fprintf(filter_fp, "add rule ip filter lan2wan iifname \"l2sd0.106\" counter jump lan2wan_iot_allow\n");
    for(i=0; i< IPT_PRI_MAX; i++)
    {
       switch(iptables_pri_level[i]){
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
           case IPT_PRI_STATIC_IP:
-             fprintf(filter_fp, "-A lan2wan -j lan2wan_staticip\n");
+             fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_staticip\n");
              break;
 #endif
 #ifdef CONFIG_BUILD_TRIGGER
           case IPT_PRI_PORTTRIGGERING:
-             fprintf(filter_fp, "-A lan2wan -j lan2wan_triggers\n");
+             fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_triggers\n");
              break;
 #endif
         case IPT_PRI_FIREWALL:
-             //   fprintf(filter_fp, "-A lan2wan -m state --state INVALID -j xlog_drop_lan2wan\n");
-             fprintf(filter_fp, "-A lan2wan -j lan2wan_misc\n");
+             //   fprintf(filter_fp, "add rule ip filter lan2wan ct state invalid  counter jump xlog_drop_lan2wan\n");
+             fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_misc\n");
              //fprintf(filter_fp, "-A lan2wan -j lan2wan_webfilters\n");
-            //fprintf(filter_fp, "-A lan2wan -j lan2wan_iap\n");
-            //fprintf(filter_fp, "-A lan2wan -j lan2wan_plugins\n");
-            fprintf(filter_fp, "-A lan2wan -j lan2wan_pc_device\n");
-            fprintf(filter_fp, "-A lan2wan -j lan2wan_pc_site\n");
-            fprintf(filter_fp, "-A lan2wan -j lan2wan_pc_service\n");
-            fprintf(filter_fp, "-A lan2wan -j host_detect\n");
-            fprintf(filter_fp, "-A lan2wan -m state --state NEW -j xlog_accept_lan2wan\n");
-            fprintf(filter_fp, "-A lan2wan -m state --state RELATED,ESTABLISHED -j xlog_accept_lan2wan\n");
-            fprintf(filter_fp, "-A lan2wan -j xlog_accept_lan2wan\n");
+            //fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_iap\n");
+            //fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_plugins\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_pc_device\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_pc_site\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_pc_service\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump host_detect\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan ct state new  counter jump xlog_accept_lan2wan\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan ct state related,established  counter jump xlog_accept_lan2wan\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump xlog_accept_lan2wan\n");
             break;
 
         case IPT_PRI_PORTMAPPING:
-            fprintf(filter_fp, "-A lan2wan -j lan2wan_forwarding_accept\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_forwarding_accept\n");
             break;
 
         case IPT_PRI_DMZ:
-            fprintf(filter_fp, "-A lan2wan -j lan2wan_dmz_accept\n");
+            fprintf(filter_fp, "add rule ip filter lan2wan counter jump lan2wan_dmz_accept\n");
             break;
 
         default:
@@ -12699,8 +12763,8 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    //fprintf(filter_fp, "-A lan2self -m state --state INVALID -j DROP\n");
    //Block traffic to lan0. 192.168.100.3 is for ATOM dbus connection.
    if(isWanServiceReady) {
-       fprintf(filter_fp, "-A general_input -i lan0 ! -s 192.168.100.3 -d 192.168.100.1 -j xlog_drop_lan2self\n");
-       fprintf(filter_fp, "-A general_input -i brlan0 ! -s 192.168.100.3 -d 192.168.100.1 -j xlog_drop_lan2self\n");
+       fprintf(filter_fp, "add rule ip filter general_input iifname \"lan0\" ip saddr != 192.168.100.3 ip daddr 192.168.100.1 counter jump xlog_drop_lan2self\n");
+       fprintf(filter_fp, "add rule ip filter general_input iifname \"brlan0\" ip saddr != 192.168.100.3 ip daddr 192.168.100.1 counter jump xlog_drop_lan2self\n");
    }
  
 #if defined(FEATURE_SUPPORT_RADIUSGREYLIST) && ( defined (_XB7_PRODUCT_REQ_) || defined (_XB8_PRODUCT_REQ_) || defined (_CBR2_PRODUCT_REQ_) )
@@ -12711,7 +12775,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 	if(RPsmGet == CCSP_SUCCESS) {
 		if(strvalue != NULL && strncmp("1", strvalue, 1) == 0) {
     			FIREWALL_DEBUG("To Accept the das packet on xb7 RADIUS GreyList Support\n");
-    			fprintf(filter_fp, "-A general_input -i %s -p udp -m udp --dport 3799 -j ACCEPT\n",current_wan_ifname);
+    			fprintf(filter_fp, "add rule ip filter general_input iifname %s udp dport 3799 counter accept\n",current_wan_ifname);
 		}
 	 	else
            		FIREWALL_DEBUG("PSM_NAME_RADIUS_GREY_LIST_ENABLED val: %s\n" COMMA strvalue);
@@ -12727,83 +12791,85 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 
    //open port for DHCP
    if(!isBridgeMode) {
-       fprintf(filter_fp, "-A general_input -i %s -p udp --dport 68 -j ACCEPT\n", current_wan_ifname);
+       fprintf(filter_fp, "add rule ip filter general_input iifname %s udp dport 68 counter accept\n", current_wan_ifname);
 #if !defined(_HUB4_PRODUCT_REQ_)
-       fprintf(filter_fp, "-A general_input -i %s -p udp --dport 68 -j ACCEPT\n", ecm_wan_ifname);
-       fprintf(filter_fp, "-A general_input -i %s -p udp --dport 68 -j ACCEPT\n", emta_wan_ifname);
+       fprintf(filter_fp, "add rule ip filter general_input iifname %s udp dport 68 counter accept\n", ecm_wan_ifname);
+       fprintf(filter_fp, "add rule ip filter general_input iifname %s udp dport 68 counter accept\n", emta_wan_ifname);
 #endif /*_HUB4_PRODUCT_REQ_*/
    }
-   fprintf(filter_fp, "-A general_input -i %s -p udp -m udp --dport 161 -j xlog_drop_lan2self\n", lan_ifname);
-#if defined (MULTILAN_FEATURE)
-   fprintf(filter_fp, "-A lan2self -j lan2self_by_wanip\n");
-#else
-   fprintf(filter_fp, "-A lan2self ! -d %s -j lan2self_by_wanip\n", lan_ipaddr);
-#endif
-   fprintf(filter_fp, "-A lan2self -j lan2self_mgmt\n");
-   fprintf(filter_fp, "-A lan2self -j lanattack\n");
-   fprintf(filter_fp, "-A lan2self -j host_detect\n");
-   fprintf(filter_fp, "-A lan2self -j lan2self_plugins\n");
-   fprintf(filter_fp, "-A lan2self -m state --state NEW -j ACCEPT\n");
-   fprintf(filter_fp, "-A lan2self -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
-   fprintf(filter_fp, "-A lan2self -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter general_input iifname %s udp dport 161 counter jump xlog_drop_lan2self\n", lan_ifname);
 
-//   fprintf(filter_fp, "-A wan2self -m state --state INVALID -j xlog_drop_wan2self\n");
-   fprintf(filter_fp, "-A wan2self -j wan2self_allow\n");
-   fprintf(filter_fp, "-A wan2self -j wanattack\n");
-   fprintf(filter_fp, "-A wan2self -j wan2self_ports\n");
-   fprintf(filter_fp, "-A wan2self -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
+   
+#if defined (MULTILAN_FEATURE)
+   fprintf(filter_fp, "add rule ip filter lan2self counter jump lan2self_by_wanip\n");
+#else
+   fprintf(filter_fp, "add rule ip filter lan2self ip daddr != %s counter jump lan2self_by_wanip\n", lan_ipaddr);
+#endif
+   fprintf(filter_fp, "add rule ip filter lan2self counter jump lan2self_mgmt\n");
+   fprintf(filter_fp, "add rule ip filter lan2self counter jump lanattack\n");
+   fprintf(filter_fp, "add rule ip filter lan2self counter jump host_detect\n");
+   fprintf(filter_fp, "add rule ip filter lan2self counter jump lan2self_plugins\n");
+   fprintf(filter_fp, "add rule ip filter lan2self ct state new  counter accept\n");
+   fprintf(filter_fp, "add rule ip filter lan2self ct state related,established  counter accept\n");
+   fprintf(filter_fp, "add rule ip filter lan2self counter accept\n");
+
+//   fprintf(filter_fp, "add rule ip filter wan2self ct state invalid  counter jump xlog_drop_wan2self\n");
+   fprintf(filter_fp, "add rule ip filter wan2self counter jump wan2self_allow\n");
+   fprintf(filter_fp, "add rule ip filter wan2self counter jump wanattack\n");
+   fprintf(filter_fp, "add rule ip filter wan2self counter jump wan2self_ports\n");
+   fprintf(filter_fp, "add rule ip filter wan2self ct state related,established  counter accept\n");
 #ifdef INTEL_PUMA7
    // Accept Vonage packets --  ARRISXB6-3881
-   fprintf(filter_fp, "-A wan2self -p udp -m udp --dport 10000:20000 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter wan2self udp dport 10000-20000 counter accept\n");
    // Accept Teams packets --  INTCS-114
-   fprintf(filter_fp, "-A wan2self -s 52.112.0.0/12 -m conntrack --ctstate NEW -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter wan2self ip saddr 52.112.0.0/12 ct state new counter accept\n");
 #endif
    //fprintf(filter_fp, "-A wan2self -j wan2self_mgmt\n");
-   fprintf(filter_fp, "-A wan2self -j xlog_drop_wan2self\n");
+   fprintf(filter_fp, "add rule ip filter wan2self counter jump xlog_drop_wan2self\n");
 
 //   fprintf(filter_fp, "-A wan2lan -m state --state INVALID -j xlog_drop_wan2lan\n");
 
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
-   fprintf(filter_fp, "-A wan2lan  -p udp --sport 53 -j wan2lan_dns_intercept\n");
+   fprintf(filter_fp, "add rule ip filter wan2lan udp sport 53 counter jump wan2lan_dns_intercept\n");
 #endif
 
-   fprintf(filter_fp, "-A wan2lan  -j wan2lan_disabled\n");
+   fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_disabled\n");
    for(i=0; i< IPT_PRI_MAX; i++)
    {
       switch(iptables_pri_level[i]){
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
           case IPT_PRI_STATIC_IP:
-             fprintf(filter_fp, "-A wan2lan -j wan2lan_staticip_pm\n");
-             fprintf(filter_fp, "-A wan2lan -j wan2lan_staticip\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_staticip_pm\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_staticip\n");
              break;
 #endif
           case IPT_PRI_PORTMAPPING:
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_forwarding_accept\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_forwarding_accept\n");
              break;
 #ifdef CONFIG_BUILD_TRIGGER
           case IPT_PRI_PORTTRIGGERING:
 #ifdef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_trigger\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_trigger\n");
 #endif
              break;
 #endif
           case IPT_PRI_DMZ:
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_dmz\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_dmz\n");
              break;
         case IPT_PRI_FIREWALL:
 #ifdef CONFIG_CISCO_PARCON_WALLED_GARDEN
-             fprintf(filter_fp, "-A wan2lan -p udp --sport 53 -j wan2lan_dnsr_nfqueue\n");
-             fprintf(filter_fp, "-A wan2lan_dnsr_nfqueue -j GWMETA --dis-pp\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan udp sport 53 counter jump wan2lan_dnsr_nfqueue\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan_dnsr_nfqueue counter jump GWMETA set --dis-pp\n");
 #endif
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_misc\n");
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_accept\n");
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_plugins\n");
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_nonat\n");
-             fprintf(filter_fp, "-A wan2lan -m state --state RELATED,ESTABLISHED -j ACCEPT\n");
-             fprintf(filter_fp, "-A wan2lan  -j host_detect\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_misc\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_accept\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_plugins\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_nonat\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan ct state related,established  counter accept\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump host_detect\n");
 #ifdef CISCO_CONFIG_TRUE_STATIC_IP
              /* TODO: next time change to USE IPT_PRI flag */
-             fprintf(filter_fp, "-A wan2lan  -j wan2lan_staticip_post\n");
+             fprintf(filter_fp, "add rule ip filter wan2lan counter jump wan2lan_staticip_post\n");
 #endif
              break;
           default:
@@ -12844,26 +12910,26 @@ static int prepare_subtables_ext(char *fname, FILE *raw_fp, FILE *mangle_fp, FIL
 			continue;
 		}
 		else if (line[0] == '*') {	// Table
-			if (strncmp(line, "*raw", 4) == 0) {
+			if (strncmp(line, "raw", 3) == 0) {
 				fp = raw_fp;
 			}
-			else if (strncmp(line, "*mangle", 7) == 0) {
+			else if (strncmp(line, "mangle", 6) == 0) {
 				fp = mangle_fp;
 			}
-			else if (strncmp(line, "*nat", 4) == 0) {
+			else if (strncmp(line, "nat", 3) == 0) {
 				fp = nat_fp;
 			}
-			else if (strncmp(line, "*filter", 7) == 0) {
+			else if (strncmp(line, "filter", 6) == 0) {
 				fp = filter_fp;
 			}
 			continue;
 		}
 		else if (line[0] == ':') {	// Chain
-			if (strncmp(line, ":PREROUTING", 11) == 0 ||
-				strncmp(line, ":INPUT", 6) == 0 ||
-				strncmp(line, ":OUTPUT", 7) == 0 ||
-				strncmp(line, ":POSTROUTING", 12) == 0 ||
-				strncmp(line, ":FORWARD", 8) == 0) {
+			if (strncmp(line, "PREROUTING", 10) == 0 ||
+				strncmp(line, "INPUT", 5) == 0 ||
+				strncmp(line, "OUTPUT", 6) == 0 ||
+				strncmp(line, "POSTROUTING", 11) == 0 ||
+				strncmp(line, "FORWARD", 6) == 0) {
 				continue;
 			}
 		}
@@ -13091,19 +13157,19 @@ static int do_block_ports(FILE *filter_fp)
    char *strValue = NULL;
 
    /* Blocking block page ports except for brlan0 interface */
-   fprintf(filter_fp, "-A INPUT -i brlan0 -p tcp -m tcp --dport 21515 -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -p tcp -m tcp --dport 21515 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"brlan0\" tcp dport 21515 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT tcp dport 21515 counter drop\n");
    /* Blocking zebra ports except for brlan0 interface */
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p tcp -m tcp --dport 2601 -j DROP\n");
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p udp -m udp --dport 2601 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" tcp dport 2601 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" udp dport 2601 counter drop\n");
    /* Blocking IGD ports except for brlan0 interface */
-   fprintf(filter_fp, "-A INPUT -i lo  -p tcp -m tcp --dport 49152:49153 -j ACCEPT\n");
-   fprintf(filter_fp, "-A INPUT -i lo -p udp -m udp --dport 1900 -j ACCEPT\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" tcp dport 49152-49153 counter accept\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname \"lo\" udp dport 1900 counter accept\n");
 
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p tcp -m tcp --dport 49152:49153 -j DROP\n");
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p udp -m udp --dport 1900 -j DROP\n");
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p tcp -m tcp --dport 21515 -j DROP\n");
-   fprintf(filter_fp, "-A INPUT ! -i brlan0 -p udp -m udp --dport 21515 -j DROP\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" tcp dport 49152-49153 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" udp dport 1900 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" tcp dport 21515 counter drop\n");
+   fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" udp dport 21515 counter drop\n");
 
    /*	RDKB-22836 :
 	If Server.Capability is enabled/true, Then open port #9869 to the LAN for use by SpeedTest	*/
@@ -13113,18 +13179,18 @@ static int do_block_ports(FILE *filter_fp)
       if(strcmp("1", strValue) == 0)
       {
          FIREWALL_DEBUG("Open the port 9869 to the LAN for use by SpeedTest \n");
-         fprintf(filter_fp, "-A INPUT -i brlan0 -p tcp -m tcp --dport 9869 -j ACCEPT\n");
-         fprintf(filter_fp, "-A INPUT -p tcp -m tcp --dport 9869 -j DROP\n");
-         fprintf(filter_fp, "-A INPUT ! -i brlan0 -p tcp -m tcp --dport 9869 -j DROP\n");
-         fprintf(filter_fp, "-A INPUT ! -i brlan0 -p udp -m udp --dport 9869 -j DROP\n");
+         fprintf(filter_fp, " add rule ip filter INPUT iifname \"brlan0\" tcp dport 9869 counter accept\n");
+         fprintf(filter_fp, "add rule ip filter INPUT tcp dport 9869 counter drop\n");
+         fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" tcp dport 9869 counter drop\n");
+         fprintf(filter_fp, "add rule ip filter INPUT iifname != \"brlan0\" udp dport 9869 counter drop\n");
          AnscFreeMemory(strValue);
          strValue = NULL;
       }
    }
 #ifdef FEATURE_MATTER_ENABLED
-   fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 5540 -j ACCEPT\n", lan_ifname);
-   fprintf(filter_fp, "-A INPUT -i %s -p udp -m udp --dport 5540 -j ACCEPT\n", lan_ifname);
-   fprintf(filter_fp, "-A INPUT -p udp -i %s --dport 5353 -j ACCEPT\n", lan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s tcp dport 5540 counter accept\n", lan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 5540 counter accept\n", lan_ifname);
+   fprintf(filter_fp, "add rule ip filter INPUT iifname %s udp dport 5353 counter accept\n", lan_ifname);
 #endif
    return 0;
 }
@@ -13235,7 +13301,7 @@ static int prepare_MoCA_bridge_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *nat
 static void prepare_idm_firewall(FILE * filter_fp)
 {
       if(idmInterface[0] != '\0' )
-         fprintf(filter_fp, "-I INPUT -i %s -p udp --dport 1900 -j ACCEPT \n", idmInterface);
+         fprintf(filter_fp, "insert rule ip filter INPUT iifname %s udp dport 1900 counter accept\n", idmInterface);
 }
 #endif
 
@@ -13320,8 +13386,8 @@ void  proxy_dns(FILE *nat_fp,int family)
                         }
                         if(if_ipaddr[0] != '\0')
                         {
-                           fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",net_resp,if_ipaddr);
-                           fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",net_resp,if_ipaddr);
+                           fprintf(nat_fp, " add rule ip nat PREROUTING iifname %s udp dport 53 counter dnat to %s\n",net_resp,if_ipaddr);
+                           fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s tcp dport 53 counter dnat to %s\n",net_resp,if_ipaddr);
                         }
                   }    
             }   
@@ -13351,8 +13417,8 @@ void  proxy_dns(FILE *nat_fp,int family)
 
                if(if_ipaddr[0] != '\0')
                {
-                  fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,if_ipaddr);
-                  fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,if_ipaddr);           
+                  fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s udp dport 53 counter dnat to %s\n",iot_ifName,if_ipaddr);
+                  fprintf(nat_fp, "add rule ip nat PREROUTING iifname %s tcp dport 53 counter dnat to %s\n",iot_ifName,if_ipaddr);           
                }
 
             }
@@ -13654,12 +13720,12 @@ WAN_FAILOVER_SUPPORT_CHECk_END
             fprintf(filter_fp, "-I OUTPUT -o %s -p tcp --tcp-flags RST RST -j DROP\n",current_wan_ifname);
             fprintf(filter_fp, "-I OUTPUT -o %s -p tcp -m tcp --tcp-flags RST RST -m limit --limit 2/sec --limit-burst 2 -j ACCEPT\n",current_wan_ifname);
          }
-         fprintf(filter_fp, "-I FORWARD -o %s -m state --state INVALID -j DROP\n",current_wan_ifname);
+         fprintf(filter_fp, "insert rule ip filter FORWARD oifname %s ct state invalid  counter drop\n",current_wan_ifname);
    #endif
-   fprintf(raw_fp, "COMMIT\n");
-   fprintf(mangle_fp, "COMMIT\n");
-   fprintf(nat_fp, "COMMIT\n");
-   fprintf(filter_fp, "COMMIT\n");
+//   fprintf(raw_fp, "COMMIT\n");
+ //  fprintf(mangle_fp, "COMMIT\n");
+  // fprintf(nat_fp, "COMMIT\n");
+  // fprintf(filter_fp, "COMMIT\n");
    FIREWALL_DEBUG("Exiting prepare_enabled_ipv4_firewall \n"); 
    return(0);
 }
@@ -13690,23 +13756,23 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    do_raw_table_staticip(raw_fp);
 #endif
 
-   fprintf(raw_fp, "COMMIT\n");
+   //fprintf(raw_fp, "COMMIT\n");
 
    /*
     * mangle
     */
-   fprintf(mangle_fp, "*mangle\n");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
-   fprintf(mangle_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
+   fprintf(mangle_fp, "add table ip mangle\n");
+   fprintf(mangle_fp, "add chain ip mangle PREROUTING { type filter hook prerouting priority -150; policy accept; }\n");
+   fprintf(mangle_fp, "add chain ip mangle POSTROUTING { type filter hook postrouting priority -150; policy accept; }\n");
+   fprintf(mangle_fp, "add chain ip mangle OUTPUT { type route hook output priority -150; policy accept; }\n");
 #ifdef CONFIG_BUILD_TRIGGER
 #ifndef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(mangle_fp, ":%s - [0:0]\n", "prerouting_trigger");
+   fprintf(mangle_fp, "add chain ip mangle %s\n", "prerouting_trigger");
 #endif
 #endif
-   fprintf(mangle_fp, ":%s - [0:0]\n", "prerouting_qos");
-   fprintf(mangle_fp, ":%s - [0:0]\n", "postrouting_qos");
-   fprintf(mangle_fp, ":%s - [0:0]\n", "postrouting_lan2lan");
+   fprintf(mangle_fp, "add chain ip mangle prerouting_qos\n");
+   fprintf(mangle_fp, "add chain ip mangle postrouting_qos\n");
+   fprintf(mangle_fp, "add chain ip mangle postrouting_lan2lan\n");
    
    //RDKB-54847: lld dscp rules and dscp 8 rule needs to be present for pseudo bridge mode
    prepare_lld_dscp_rules(mangle_fp);
@@ -13717,12 +13783,12 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
 
 #ifdef CONFIG_BUILD_TRIGGER
 #ifndef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
-   fprintf(mangle_fp, "-A PREROUTING -j prerouting_trigger\n");
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING counter jump prerouting_trigger\n");
 #endif
 #endif
-   fprintf(mangle_fp, "-A PREROUTING -j prerouting_qos\n");
-   fprintf(mangle_fp, "-A POSTROUTING -j postrouting_qos\n");
-   fprintf(mangle_fp, "-A POSTROUTING -j postrouting_lan2lan\n");
+   fprintf(mangle_fp, "add rule ip mangle PREROUTING counter jump prerouting_qos\n");
+   fprintf(mangle_fp, "add rule ip mangle POSTROUTING counter jump postrouting_qos\n");
+   fprintf(mangle_fp, "add rule ip mangle POSTROUTING counter jump postrouting_lan2lan\n");
    add_qos_marking_statements(mangle_fp);
 #ifdef DSLITE_FEATURE_SUPPORT  
    add_dslite_mss_clamping(mangle_fp);
@@ -13778,8 +13844,8 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
        do_mapt_rules_v4(nat_fp, filter_fp, mangle_fp);
 #endif
   
-   fprintf(nat_fp, "COMMIT\n");
-   fprintf(mangle_fp, "COMMIT\n");
+  // fprintf(nat_fp, "COMMIT\n");
+  // fprintf(mangle_fp, "COMMIT\n");
 
    /*
     * filter
@@ -14024,7 +14090,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
        fprintf(filter_fp,"-A INPUT -p tcp --dport 8181 -j DROP\n");
    }
    
-   fprintf(filter_fp, "COMMIT\n");
+  // fprintf(filter_fp, "COMMIT\n");
  FIREWALL_DEBUG("Exiting prepare_disabled_ipv4_firewall \n"); 
    return(0);
 }
@@ -14046,126 +14112,136 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
  *   The syscfg subsystem must be initialized prior to calling this function
  *   The sysevent subsytem must be initializaed prior to calling this function
  */
+
 int prepare_ipv4_firewall(const char *fw_file)
 {
- FIREWALL_DEBUG("Inside prepare_ipv4_firewall \n"); 
-   /*
-    * fw_file is the name of the file that we write firewall statement to.
-    * This file is used by iptables-restore to provision the firewall.
-    */
-   if (NULL == fw_file) {
-      return(-1);
-   }
+    FIREWALL_DEBUG("Inside prepare_ipv4_firewall \n");
+    if (NULL == fw_file) {
+        return -1;
+    }
 
-   FILE *fp = fopen(fw_file, "w"); 
-   if (NULL == fp) {
-      return(-2);
-   }
+    FILE *fp = fopen(fw_file, "w");
+    if (NULL == fp) {
+        return -2;
+    }
 
-   /*
-    * We use 4 files to store the intermediary firewall statements.
-    * One file is for raw, another is for mangle, another is for 
-    * nat tables statements, and the other is for filter statements.
-    */
-   pid_t ourpid = getpid();
-   char  fname[50];
+    // Create temporary files for nftables tables
+    pid_t ourpid = getpid();
+    char fname[50];
 
-   snprintf(fname, sizeof(fname), "/tmp/raw_%x", ourpid);
-   FILE *raw_fp = fopen(fname, "w+");
-   if (NULL == raw_fp) {
-      fclose(fp);
-      return(-2);
-   }
-   snprintf(fname, sizeof(fname), "/tmp/mangle_%x", ourpid);
-   FILE *mangle_fp = fopen(fname, "w+");
-   if (NULL == mangle_fp) {
-      fclose(raw_fp);
-      fclose(fp);
-      return(-2);
-   }
-   snprintf(fname, sizeof(fname), "/tmp/filter_%x", ourpid);
-   FILE *filter_fp = fopen(fname, "w+");
-   if (NULL == filter_fp) {
-      fclose(raw_fp);
-      fclose(fp);
-      fclose(mangle_fp);
-      return(-2);
-   }
-   snprintf(fname, sizeof(fname), "/tmp/nat_%x", ourpid);
-   FILE *nat_fp = fopen(fname, "w+");
-   if (NULL == nat_fp) {
-      fclose(raw_fp); /*RDKB-7145, CID-33445, free unused resource before exit */
-      fclose(fp);
-      fclose(mangle_fp);
-      fclose(filter_fp);
-      return(-2);
-   }
+    snprintf(fname, sizeof(fname), "/tmp/raw_%x", ourpid);
+    FILE *raw_fp = fopen(fname, "w+");
+    if (!raw_fp) {
+        fclose(fp);
+        return -2;
+    }
 
-   
-   #ifdef RDKB_EXTENDER_ENABLED  
-      if (isExtProfile() == 0 )
-      {
-         prepare_ipv4_rule_ex_mode(raw_fp, mangle_fp, nat_fp, filter_fp);
-      }
-      else if (isFirewallEnabled && !isBridgeMode ) { fprintf(stderr, "-- prepare_enabled_ipv4_firewall isWanServiceReady=%d\n", isWanServiceReady); //&& isWanServiceReady) {
-   #else
-      if (isFirewallEnabled && !isBridgeMode ) { fprintf(stderr, "-- prepare_enabled_ipv4_firewall isWanServiceReady=%d\n", isWanServiceReady); //&& isWanServiceReady) {
-   #endif
-      prepare_enabled_ipv4_firewall(raw_fp, mangle_fp, nat_fp, filter_fp);
-   } else {
-      prepare_disabled_ipv4_firewall(raw_fp, mangle_fp, nat_fp, filter_fp);
-   }
-   
-   //prepare_multilan_firewall(nat_fp, filter_fp);
-   fflush(raw_fp);
-   fflush(mangle_fp);
-   fflush(nat_fp);
-   fflush(filter_fp);
-   rewind(raw_fp);
-   rewind(mangle_fp);
-   rewind(nat_fp);
-   rewind(filter_fp);
-   char string[MAX_QUERY];
-   char *strp;
-   /*
-    * The raw table is before conntracking and is thus expensive
-    * So we dont set it up unless we actually used it
-    */
-   if (isRawTableUsed) {
-      while (NULL != (strp = fgets(string, MAX_QUERY, raw_fp)) ) {
-         fprintf(fp, "%s", string);
-      }
-   } else {
-      fprintf(fp, "*raw\n-F\nCOMMIT\n");
-   }
-   while (NULL != (strp = fgets(string, MAX_QUERY, mangle_fp)) ) {
-      fprintf(fp, "%s", string);
-   }
-   while (NULL != (strp = fgets(string, MAX_QUERY, nat_fp)) ) {
-      fprintf(fp, "%s", string);
-   }
-   while (NULL != (strp = fgets(string, MAX_QUERY, filter_fp)) ) {
-      fprintf(fp, "%s", string);
-   }
-   
-   fflush(fp);
-   fclose(fp);
-   fclose(raw_fp);
-   fclose(mangle_fp);
-   fclose(nat_fp);
-   fclose(filter_fp);
+    snprintf(fname, sizeof(fname), "/tmp/mangle_%x", ourpid);
+    FILE *mangle_fp = fopen(fname, "w+");
+    if (!mangle_fp) {
+        fclose(raw_fp);
+        fclose(fp);
+        return -2;
+    }
 
-   snprintf(fname, sizeof(fname), "/tmp/raw_%x", ourpid);
-   unlink(fname);
-   snprintf(fname, sizeof(fname), "/tmp/mangle_%x", ourpid);
-   unlink(fname);
-   snprintf(fname, sizeof(fname), "/tmp/filter_%x", ourpid);
-   unlink(fname);
-   snprintf(fname, sizeof(fname), "/tmp/nat_%x", ourpid);
-   unlink(fname);
- FIREWALL_DEBUG("Exiting prepare_ipv4_firewall \n"); 
-   return(0);
+    snprintf(fname, sizeof(fname), "/tmp/nat_%x", ourpid);
+    FILE *nat_fp = fopen(fname, "w+");
+    if (!nat_fp) {
+        fclose(raw_fp);
+        fclose(mangle_fp);
+        fclose(fp);
+        return -2;
+    }
+
+    snprintf(fname, sizeof(fname), "/tmp/filter_%x", ourpid);
+    FILE *filter_fp = fopen(fname, "w+");
+    if (!filter_fp) {
+        fclose(raw_fp);
+        fclose(mangle_fp);
+        fclose(nat_fp);
+        fclose(fp);
+        return -2;
+    }
+
+    // Generate nftables rules instead of iptables rules
+    #ifdef RDKB_EXTENDER_ENABLED
+    if (isExtProfile() == 0) {
+        prepare_ipv4_rule_ex_mode(raw_fp, mangle_fp, nat_fp, filter_fp);
+    }
+    else if (isFirewallEnabled && !isBridgeMode) {
+    #else
+    if (isFirewallEnabled && !isBridgeMode) {
+    #endif
+        prepare_enabled_ipv4_firewall(raw_fp, mangle_fp, nat_fp, filter_fp);
+    } else {
+        prepare_disabled_ipv4_firewall(raw_fp, mangle_fp, nat_fp, filter_fp);
+    }
+
+    // Combine all tables into final nftables script
+    fflush(raw_fp);
+    fflush(mangle_fp);
+    fflush(nat_fp);
+    fflush(filter_fp);
+    rewind(raw_fp);
+    rewind(mangle_fp);
+    rewind(nat_fp);
+    rewind(filter_fp);
+
+    char string[MAX_QUERY];
+    char *strp;
+
+    // Write nftables header
+    fprintf(fp, "#!/usr/sbin/nft -f\n\n");
+
+    // Process raw table
+    if (isRawTableUsed) {
+        while ((strp = fgets(string, MAX_QUERY, raw_fp))) {
+            fprintf(fp, "\t%s", string);
+        }
+    }
+    else {
+        fprintf(fp,"add table ip raw\n");
+	fprintf(fp,"add chain ip raw PREROUTING { type filter hook prerouting priority -300; policy accept; }\n");
+	fprintf(fp,"add chain ip raw OUTPUT { type filter hook output priority -300; policy accept; }\n");
+    }
+
+    // Process mangle table
+    while ((strp = fgets(string, MAX_QUERY, mangle_fp))) {
+        fprintf(fp, "\t%s", string);
+    }
+
+    // Process nat table
+    while ((strp = fgets(string, MAX_QUERY, nat_fp))) {
+        fprintf(fp, "\t%s", string);
+    }
+
+    // Process filter table
+    while ((strp = fgets(string, MAX_QUERY, filter_fp))) {
+        fprintf(fp, "\t%s", string);
+    }
+
+    // Cleanup
+    fclose(fp);
+    fclose(raw_fp);
+    fclose(mangle_fp);
+    fclose(nat_fp);
+    fclose(filter_fp);
+
+    // Remove temporary files
+    snprintf(fname, sizeof(fname), "/tmp/raw_%x", ourpid);
+    unlink(fname);
+    snprintf(fname, sizeof(fname), "/tmp/mangle_%x", ourpid);
+    unlink(fname);
+    snprintf(fname, sizeof(fname), "/tmp/nat_%x", ourpid);
+    unlink(fname);
+    snprintf(fname, sizeof(fname), "/tmp/filter_%x", ourpid);
+    unlink(fname);
+
+    FIREWALL_DEBUG("Exiting prepare_ipv4_firewall \n");
+    return 0;
 }
+
+
 
 /*
  *  Procedure     : prepare_stopped_ipv4_firewall
@@ -14181,44 +14257,39 @@ static int prepare_stopped_ipv4_firewall(FILE *file_fp)
     * raw
     */
 #ifdef NOTDEF
-   fprintf(file_fp, "*raw\n");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
-   fprintf(file_fp, "COMMIT\n");
+   fprintf(file_fp, "flush chain ip raw %s\n", "PREROUTING");
+   fprintf(file_fp, "flush chain ip raw %s\n", "OUTPUT");
 #endif
 
    /*
     * mangle
     */
-   fprintf(file_fp, "*mangle\n");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
-   fprintf(file_fp, "COMMIT\n");
+   fprintf(file_fp, "flush chain ip mangle PREROUTING\n");
+   fprintf(file_fp, "flush chain ip mangle POSTROUTING\n" );
+   fprintf(file_fp, "flush chain ip mangle %s\n", "OUTPUT");
 
    /*
     * nat
     */
-   fprintf(file_fp, "*nat\n");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
-   fprintf(file_fp, "COMMIT\n");
+   fprintf(file_fp, "flush chain ip nat %s\n", "PREROUTING");
+   fprintf(file_fp, "flush chain ip nat %s\n", "POSTROUTING");
+   fprintf(file_fp, "flush chain ip nat %s\n", "OUTPUT");
 
    /*
     * filter
     */
-   fprintf(file_fp, "*filter\n");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "INPUT");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "FORWARD");
-   fprintf(file_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
+   fprintf(file_fp, "flush chain ip filter %s\n", "INPUT");
+   fprintf(file_fp, "flush chain ip filter %s\n", "FORWARD");
+   fprintf(file_fp, "flush chain ip filter %s\n", "OUTPUT");
 
    //Comment out to disable telnet/ssh in stopped firewall
    //fprintf(file_fp, ":lan2self_mgmt - [0:0]\n");
    //fprintf(file_fp, "-A INPUT -j lan2self_mgmt\n");
    //lan_telnet_ssh(file_fp, AF_INET);
 
-   fprintf(file_fp, "COMMIT\n");
+
+   v_secure_system("nft flush ruleset");
+
  FIREWALL_DEBUG("Exiting prepare_stopped_ipv4_firewall \n"); 
    return(0);
 }
@@ -14858,11 +14929,11 @@ int prepare_ipv6_firewall(const char *fw_file)
 #endif
 
 
-	fprintf(mangle_fp, "COMMIT\n");
+//	fprintf(mangle_fp, "COMMIT\n");
 #if !defined(_PLATFORM_IPQ_)
 	fprintf(nat_fp, "COMMIT\n");
 #endif
-	fprintf(filter_fp, "COMMIT\n");
+//	fprintf(filter_fp, "COMMIT\n");
 	
    	fflush(raw_fp);
    	fflush(mangle_fp);
@@ -16599,12 +16670,17 @@ FIREWALL_DEBUG("exiting firewall service_close()\n");
  *    0              : Success
  *    < 0            : Error code
  */
+
+
 static int service_start ()
 {
    char *filename1 = "/tmp/.ipt";
-   char *filename2 = "/tmp/.ipt_v6";
+ //  char *filename2 = "/tmp/.ipt_v6";
    BOOL needs_flush = FALSE;
    char temp[20];
+
+   v_secure_system("nft flush ruleset");
+
    //int res_rfcfile = -1, res_rfclock = -1;
 
    /* If firewall is starting for the first time, we need to flush connection tracking */
@@ -16625,62 +16701,68 @@ static int service_start ()
    } else {
        fprintf(stderr,"%s: ### create crontab_file error with %d!!!\n",__FUNCTION__, errno);
        FIREWALL_DEBUG("%s: ### create crontab_file error with %d!!!\n" COMMA __FUNCTION__ COMMA errno);
-   } 
+   }
 
    sysevent_set(sysevent_fd, sysevent_token, "firewall-status", "starting", 0);
    ulogf(ULOG_FIREWALL, UL_INFO, "starting %s service", service_name);
    FIREWALL_DEBUG("starting %s service\n" COMMA service_name);
+
    /*  ipv4 */
    prepare_ipv4_firewall(filename1);
 
-   FIREWALL_DEBUG("iptables-restore for ipv4 starts\n");
+   FIREWALL_DEBUG("nftables-restore for ipv4 starts\n");
 #ifdef _HUB4_PRODUCT_REQ_
-   v_secure_system("iptables-restore -c  < /tmp/.ipt 2> /tmp/.ipv4table_error");
+   v_secure_system("nft -f /tmp/.ipt 2> /tmp/.ipv4table_error");
 #else
-   v_secure_system("iptables-restore -w 10 -c  < /tmp/.ipt 2> /tmp/.ipv4table_error");
+   v_secure_system("nft -f /tmp/.ipt 2> /tmp/.ipv4table_error");
 #endif
-   FIREWALL_DEBUG("iptables-restore for ipv4 ends\n");
+   FIREWALL_DEBUG("nftables-restore for ipv4 ends\n");
 
    //if (!isFirewallEnabled) {
    //   unlink(filename1);
    //}
 
    /* ipv6 */
-   prepare_ipv6_firewall(filename2);
-   FIREWALL_DEBUG("iptables-restore for ipv6 starts\n");
+ /*  prepare_ipv6_firewall(filename2);
+   FIREWALL_DEBUG("nftables-restore for ipv6 starts\n");
 #ifdef _HUB4_PRODUCT_REQ_
-   v_secure_system("ip6tables-restore < /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
+   v_secure_system("nft -f /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
 #else
-   v_secure_system("ip6tables-restore -w 10 < /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
+   v_secure_system("nft -f /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
 #endif
-   FIREWALL_DEBUG("iptables-restore for ipv6 ends\n");
-
+   FIREWALL_DEBUG("nftables-restore for ipv6 ends\n");
+*/
    #ifdef _PLATFORM_RASPBERRYPI_
        /* Apply Mac Filtering rules for RPI-Device */
-       v_secure_system("/bin/sh -c /tmp/mac_filter.sh");
+v_secure_system("/bin/sh -c /tmp/mac_filter.sh");
    #endif
    #ifdef _PLATFORM_TURRIS_
        /* Apply Mac Filtering rules */
-       v_secure_system("/bin/sh -c /tmp/mac_filter.sh");
+v_secure_system("/bin/sh -c /tmp/mac_filter.sh");
    #endif
+   #ifdef _PLATFORM_BANANAPI_R4_
+       /* Apply Mac Filtering rules */
+v_secure_system("/bin/sh -c /tmp/mac_filter.sh");
+   #endif
+
 
   #if 0
    /* RFC REFRESH for dynamic whitelisting of IPs */
    FIREWALL_DEBUG("Before check whether RFC file for SSH present or not\n");
    res_rfcfile = access("/tmp/RFC/.RFC_SSHWhiteList.list", F_OK);
    res_rfclock = access("/tmp/.rfcLock", F_OK);
-   if ( ( res_rfcfile != -1 ) && ( res_rfclock == -1 ) ) 
+   if ( ( res_rfcfile != -1 ) && ( res_rfclock == -1 ) )
    {
       FIREWALL_DEBUG("RFC file for SSH present. Whitelisting IP's\n");
-      system("sh /lib/rdk/rfc_refresh.sh SSH_REFRESH");
+system("sh /lib/rdk/rfc_refresh.sh SSH_REFRESH");
    }
 
    FIREWALL_DEBUG(".RFC_SSHWhiteList.list status[%d] /tmp/.rfcLock status[%d]\n" COMMA res_rfcfile COMMA res_rfclock);
    #endif
 
-   if (isContainerEnabled && access("/tmp/container_env.sh", F_OK) != -1 && access("/tmp/.lxcIptablesLock", F_OK) == -1) {
+if (isContainerEnabled && access("/tmp/container_env.sh", F_OK) != -1 && access("/tmp/.lxcIptablesLock", F_OK) == -1) {
       FIREWALL_DEBUG("LXC Support enabled. Adding rules for lighttpd container\n");
-      v_secure_system("sh /lib/rdk/iptables_container.sh");
+v_secure_system("sh /lib/rdk/iptables_container.sh");
    }
 
    ClearEstbConnection();
@@ -16722,8 +16804,9 @@ static int service_start ()
    FIREWALL_DEBUG("started %s service\n" COMMA service_name);
 //   pthread_mutex_unlock(&firewall_check);
    FIREWALL_DEBUG("Exiting firewall service_start()\n");
- 	return 0;
+return 0;
 }
+
 
 /*
  * Name           :  service_stop
@@ -16749,18 +16832,19 @@ static int service_stop ()
    prepare_stopped_ipv4_firewall(fp);
    fclose(fp);
 
-   v_secure_system("iptables -t filter -F");
-   v_secure_system("iptables -t nat -F");
-   v_secure_system("iptables -t mangle -F");
-   v_secure_system("iptables -t raw -F");
+   FIREWALL_DEBUG("nft-restore starts\n");
+   v_secure_system("nft flush table ip filter");
+   v_secure_system("nft flush table ip nat");
+   v_secure_system("nft flush table ip mangle");
+   v_secure_system("nft flush table ip raw");
+   v_secure_system("nft flush ruleset");
 
-   FIREWALL_DEBUG("iptables-restore starts\n");
 #ifdef _HUB4_PRODUCT_REQ_
-   v_secure_system("iptables-restore -c  < /tmp/.ipt");
+   v_secure_system("nft -f /tmp/.ipt");
 #else
-   v_secure_system("iptables-restore -w 10 -c  < /tmp/.ipt");
+   v_secure_system("nft -f /tmp/.ipt");
 #endif
-   FIREWALL_DEBUG("iptables-restore ends\n");
+   FIREWALL_DEBUG("nft-restore ends\n");
   
    sysevent_set(sysevent_fd, sysevent_token, "firewall-status", "stopped", 0);
    ulogf(ULOG_FIREWALL, UL_INFO, "stopped %s service", service_name);
@@ -17050,8 +17134,8 @@ static void add_dslite_mss_clamping(FILE *fp)
             syscfg_get(NULL, "dslite_tcpmss_1", val, sizeof(val));
             if(atoi(val) <= 1460)
             {
-                fprintf(fp, "-I FORWARD -o ipip6tun0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss %s\n", val);
-                fprintf(fp, "-I FORWARD -i ipip6tun0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss %s\n", val);
+                fprintf(fp, "insert rule ip filter FORWARD oifname \"ipip6tun0\" tcp flags & (syn|rst) == syn counter tcp option maxseg size set %s\n", val);
+                fprintf(fp, "insert rule ip filter FORWARD iifname \"ipip6tun0\" tcp flags & (syn|rst) == syn counter tcp option maxseg size set  %s\n", val);
             }
             else
             {
