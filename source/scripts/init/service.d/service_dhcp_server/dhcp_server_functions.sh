@@ -930,7 +930,7 @@ echo "DHCP SERVER : RF CP is $RF_CP_MODE, RF CP feature state is $RF_CP_FEATURE_
 if [ "$CAPTIVEPORTAL_ENABLED" == "true" ]
 then
     noRf=0
-    if [ "$BOX_TYPE" = "XB6" ]
+    if [ "$CHECK_RF_STATUS" = "true" ]
     then
         if [ "$RF_CP_FEATURE_EN" = "true" ] && [ "$RF_CP_MODE" = "true" ]
         then 
@@ -1068,7 +1068,7 @@ fi
    #fi
 
    #Option for parsing plume vendor code
-   if [ "$BOX_TYPE" = "XB6" ] || [ "$BOX_TYPE" = "HUB4" ] || [ "$BOX_TYPE" = "SR300" ] || [ "$BOX_TYPE" = "SR213" ] || [ "$MODEL_NUM" = "CGA4332COM" ] || [ "$BOX_TYPE" = "SCER11BEL" ] || [ "$BOX_TYPE" = "VNTXER5" ] ; then
+   if [ "$VENDOR_PLUME_CODE" = "true" ] || [ "$BOX_TYPE" = "HUB4" ] || [ "$BOX_TYPE" = "SR300" ] || [ "$BOX_TYPE" = "SR213" ] || [ "$MODEL_NUM" = "CGA4332COM" ] || [ "$BOX_TYPE" = "SCER11BEL" ] || [ "$BOX_TYPE" = "VNTXER5" ] ; then
      echo "dhcp-option=vendor:Plume,43,tag=123" >> $LOCAL_DHCP_CONF 
      echo "dhcp-option=vendor:PP203X,43,tag=123" >> $LOCAL_DHCP_CONF
      echo "dhcp-option=vendor:SE401,43,tag=123" >> $LOCAL_DHCP_CONF
@@ -1163,7 +1163,7 @@ fi
    if [ -z ${BOX_TYPE+x} ]; then
        echo "BOX_TYPE not set in device.properties"
    else
-       if [ "$BOX_TYPE" = "XB3" ]; then
+       if [ "$VENDOR_PLUME_L2SD0" = "true" ]; then
            #for xb3/puma6
            echo "interface=l2sd0.112" >> $LOCAL_DHCP_CONF
            echo "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite" >> $LOCAL_DHCP_CONF
@@ -1249,7 +1249,7 @@ fi
            echo "dhcp-option=wifi7,6" >> $LOCAL_DHCP_CONF
            echo "dhcp-script=/etc/dhcp_script.sh" >> $LOCAL_DHCP_CONF
 
-       elif [ "$BOX_TYPE" = "XB6" ]; then
+       elif [ "$"$VENDOR_PLUME_CODE = "true" ]; then
            echo "interface=ath12" >> $LOCAL_DHCP_CONF
            echo "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite" >> $LOCAL_DHCP_CONF
 

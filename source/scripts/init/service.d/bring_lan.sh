@@ -39,7 +39,7 @@ sysevent set bring-lan up
 
 #BOX_TYPE=`cat /etc/device.properties | grep BOX_TYPE | cut -f2 -d=`
 BRIDGE_MODE=`syscfg get bridge_mode`
-if [ "$BOX_TYPE" = "XB3" ] && [ "$BRIDGE_MODE" = "0" ]; then
+if [ "$NO_SERVICE_IPV4" = "true" ] && [ "$BRIDGE_MODE" = "0" ]; then
     echo "XB3 case:Router mode: Start brlan0 initialization" > /dev/console
     sysevent set multinet-up 1
 else

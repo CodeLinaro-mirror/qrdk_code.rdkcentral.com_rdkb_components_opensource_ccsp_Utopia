@@ -81,7 +81,7 @@ journal_log="/rdklogs/logs/journal_logs.txt.0"
 #fi
 
 #This change is needed for ArrisXB6 to choose sync location dynamically.
-if [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Arris" ];then
+if [ "$CHOOSE_SYNC_LOC_DYNAMIC" = "true" ];then  #ArrisXB6
 	isNvram2Mounted=`grep nvram2 /proc/mounts`
 	if [ -z "$isNvram2Mounted" ];then
 		LOG_SYNC_PATH="/nvram/logs/"
@@ -90,12 +90,12 @@ if [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Arris" ];then
 	fi
 fi
 #TCCBBR product is a noMoca product. This nvram file shall be used by cosa_start_rem.sh .
-if [ "$BOX_TYPE" == "TCCBR" ];then
+if [ "$NON_MOCA_PRODUCT" == "true" ];then
 	touch /nvram/disableCcspMoCA
 fi
 
 #BCI devices do not support TR069. This nvram file shall be used by cosa_start_rem.sh .
-if [ "$BOX_TYPE" == "TCCBR" ];then
+if [ "$TR69_NO_SUPPORT" == "true" ];then
        touch /nvram/disableCcspTr069PaSsp
 fi
 
@@ -134,7 +134,7 @@ fi
 
 LOG_FILE_FLAG="$LOG_FOLDER/filescreated"
 
-if [ "$BOX_TYPE" = "XB3" ];then
+if [ "$CONSOLELOG_NAME" = "ArmConsole" ];then
 CONSOLEFILE="$LOG_FOLDER/logs/ArmConsolelog.txt.0"
 else
 CONSOLEFILE="$LOG_FOLDER/logs/Consolelog.txt.0"

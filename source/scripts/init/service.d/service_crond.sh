@@ -91,11 +91,11 @@ service_start ()
 #rdkb-4297 Runs on the 1st minute of every 12th hour
       echo "1 */12 * * *  /usr/ccsp/pam/moca_status.sh" >> $CRONTAB_FILE
 #RDKB-17984: Runs every 12 hours and prints mesh status
-      if [ "$BOX_TYPE" != "XB3" ]; then
+      if [ "$MESH_STATUS" == "false" ]; then
        echo "1 */12 * * *  /usr/ccsp/wifi/mesh_status.sh" >> $CRONTAB_FILE
       fi
 
-      if [ "$BOX_TYPE" == "XB3" ]; then
+      if [ "$CPU_MEM_LOG" == "true" ]; then
        echo "*/10 * * * * /rdklogger/log_ps_cpu_mem_host.sh" >> $CRONTAB_FILE
       fi
       #zqiu: monitor lan client traffic
@@ -269,7 +269,7 @@ service_start ()
 	if [ "$rfc_ethwan_status" = "false" ] || [ -z "$rfc_ethwan_status" ]; then
 		if [ "$WAN_TYPE" = "DOCSIS" ] || [ "$MODEL_NUM" = "DPC3941" ] || [ "$MODEL_NUM" = "DPC3941B" ] || [ "$MODEL_NUM" = "DPC3939B" ]; then
 			if [ "$rfc_wanlinkheal_status" = "true" ]; then
-				if [ "$BOX_TYPE" = "XB3" ] || [ "$BOX_TYPE" = "XB6" ] || [ "$BOX_TYPE" = "TCCBR" ]; then
+				if [ "$WANLINKHEALTH" == "true" ]; then
 					echo_t "RFC WANLinkHeal Feature is Enabled"
                                         addCron "2,12,22,32,42,52 * * * * /usr/ccsp/tad/start_gw_heath.sh"
 				else

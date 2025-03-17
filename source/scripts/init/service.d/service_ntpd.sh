@@ -343,7 +343,7 @@ service_start ()
              echo "interface ignore wildcard" >> $NTP_CONF_TMP
              echo "interface listen $HOST_INTERFACE_IP" >> $NTP_CONF_TMP
 
-             if [ "$BOX_TYPE" = "XB3" ]; then
+             if [ "$USE_NTPD_DIRECTLY" = "true" ]; then
                 ntpd -c $NTP_CONF_TMP -l $NTPD_LOG_NAME
              else
                 systemctl start ntpd.service
@@ -537,7 +537,7 @@ service_start ()
        echo "interface listen $HOST_INTERFACE_IP" >> $NTP_CONF_TMP
    fi
 
-   if [ "$BOX_TYPE" = "XB3" ]; then
+   if [ "$USE_NTPD_DIRECTLY" = "true" ]; then
        kill -9 "`pidof $BIN`" > /dev/null 2>&1
        echo_t "SERVICE_NTPD : Starting NTP Daemon" >> $NTPD_LOG_NAME
        $BIN -c $NTP_CONF_TMP -l $NTPD_LOG_NAME -g
@@ -584,7 +584,7 @@ service_start ()
 
    if [ "$ret_val" -ne 0 ]; then
        echo_t "SERVICE_NTPD : NTP failed to start, retrying" >> $NTPD_LOG_NAME
-       if [ "$BOX_TYPE" = "XB3" ]; then
+       if [ "$USE_NTPD_DIRECTLY" = "true" ]; then
            echo_t "SERVICE_NTPD : Starting NTP Daemon" >> $NTPD_LOG_NAME
            $BIN -c $NTP_CONF_TMP -l $NTPD_LOG_NAME -g
        else
@@ -612,7 +612,7 @@ service_start ()
        fi
    fi
 
-   if [ "$BOX_TYPE" = "XB3" ]; then
+   if [ ""$USE_NTPD_DIRECTLY = "true" ]; then
        # Setting Time status as synchronized
        syscfg set ntp_status 3
 
@@ -635,7 +635,7 @@ service_start ()
 
 service_stop ()
 {
-   if [ "$BOX_TYPE" = "XB3" ]; then
+   if [ "$USE_NTPD_DIRECTLY" = "true" ]; then
    	kill -9 "`pidof $BIN`" > /dev/null 2>&1
    else
    	systemctl stop $BIN

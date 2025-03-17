@@ -148,7 +148,7 @@ handle_l2_status () {
         sysevent set ${SERVICE_NAME}_${1}-status pending
         if [ x = x$3 -o x$STOPPED_STATUS = x$3 ] && [ x != x$4 ] ; then
             BRIDGE_MODE=`sysevent get bridge_mode`
-            if [ "$BOX_TYPE" = "XB3" ] && [ "$BRIDGE_MODE" = "0" ]; then
+            if [ "$NO_SERVICE_IPV4" = "true" ] && [ "$BRIDGE_MODE" = "0" ]; then
                 echo "In Router mode:brlan0 initialization is done in PSM & brlan1 initialization is done in cosa_start_rem.sh"
             else
                 sysevent set ${L2SERVICE_NAME}-up $2
@@ -218,7 +218,7 @@ apply_config () {
     SUBNET=`subnet $CUR_IPV4_ADDR $CUR_IPV4_SUBNET`
     #ip route del $SUBNET/$MASKBITS dev $IFNAME
 
-    if [ "$BOX_TYPE" = "XB6" ] && [ "$MANUFACTURE" = "Arris" ]; then
+    if [ "$UPDATE_MTU_INTERFACE" = "true" ] && [ "$MANUFACTURE" = "Arris" ]; then
     #Update interface MTU if there was a valid MTU value in PSM
         case $NV_MTU in
             ''|*[!0-9]*)
@@ -249,7 +249,7 @@ apply_config () {
         #sysevent set snmppa_socket_entry add
 	
 	#XB6 Kernel chooses erouter0 as default. Need brlan0 route for XHS (ARRISXB6-5086)
-        if [ "$BOX_TYPE" = "XB6" ]; then
+        if [ "$BRLAN0_XHS" = "true" ]; then
 		ip route add 239.255.255.250/32 dev brlan0
 	fi
     fi
@@ -331,7 +331,7 @@ remove_config () {
     if [ xbrlan0 = x${IFNAME} ]; then
 		#sysevent set snmppa_socket_entry delete
 	#XB6 Kernel chooses erouter0 as default. Need brlan0 route for XHS (ARRISXB6-5086)
-        if [ "$BOX_TYPE" = "XB6" ]; then
+        if [ "$BRLAN0_XHS" = "XB6" ]; then
 		ip route delete 239.255.255.250/32 dev brlan0
 	fi
    
@@ -361,7 +361,7 @@ remove_config () {
 
 #args: 
 load_static_l3 () {
-    if [ "$BOX_TYPE" = "XB6" ] && [ "$MANUFACTURE" = "Arris" ]; then
+    if [ "$NV_MTU = "true" ] && [ "$MANUFACTURE" = "Arris" ]; then
         eval `psmcli get -e STATIC_IPV4ADDR ${IPV4_NV_PREFIX}.$1.${IPV4_NV_IP} STATIC_IPV4SUBNET ${IPV4_NV_PREFIX}.$1.${IPV4_NV_SUBNET} NV_MTU ${IPV4_NV_PREFIX}.$1.${IPV4_NV_MTU}`
     else
         eval `psmcli get -e STATIC_IPV4ADDR ${IPV4_NV_PREFIX}.$1.${IPV4_NV_IP} STATIC_IPV4SUBNET ${IPV4_NV_PREFIX}.$1.${IPV4_NV_SUBNET}`
@@ -427,7 +427,7 @@ resync_all_instances () {
 resync_instance () {
 
     echo_t "RDKB_SYSTEM_BOOT_UP_LOG : In resync_instance to bring up an instance."
-    if [ "$BOX_TYPE" = "XB6" ] && [ "$MANUFACTURE" = "Arris" ]
+    if [ "$NV_MTU" = "true" ] && [ "$MANUFACTURE" = "Arris" ]
     then
         eval `psmcli get -e NV_ETHLOWER ${IPV4_NV_PREFIX}.${1}.EthLink NV_IP ${IPV4_NV_PREFIX}.${1}.${IPV4_NV_IP} NV_SUBNET ${IPV4_NV_PREFIX}.${1}.${IPV4_NV_SUBNET} NV_ENABLED ${IPV4_NV_PREFIX}.${1}.${IPV4_NV_ENABLED} NV_MTU ${IPV4_NV_PREFIX}.${1}.${IPV4_NV_MTU}`
     else
@@ -455,7 +455,7 @@ resync_instance () {
         NV_ENABLED=`psmcli get ${IPV4_NV_PREFIX}.${1}.${IPV4_NV_ENABLED}`
     fi
     
-    if [ "$BOX_TYPE" = "XB6" ] && [ "$MANUFACTURE" = "Arris" ]
+    if [ "$MANUFACTURE" = "Arris" ]
     then
          if [ -z "$NV_MTU" ]
          then

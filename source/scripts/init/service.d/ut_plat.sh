@@ -89,7 +89,7 @@ IPV4_NV_PREFIX=dmsb.l3net
 IPV4_NV_IP=V4Addr
 IPV4_NV_SUBNET=V4SubnetMask
 IPV4_NV_ENABLED=Enable
-if [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Arris" ]; then
+if [ "$MAX_MTU" = "true" ]; then
 IPV4_NV_MTU=MaxMTU
 fi
 
