@@ -353,7 +353,7 @@ NOT_DEF:
 #include <sys/mman.h>
 #include "secure_wrapper.h"
 #include "util.h"
-
+#include "platform_hal.h"
 
 #if defined  (WAN_FAILOVER_SUPPORTED) || defined(RDKB_EXTENDER_ENABLED)
 
@@ -527,7 +527,7 @@ void logPrintMain(char* filename, int line, char *fmt,...);
 #define XHS_GRE_CLAMP_MSS   1400
 #define XHS_EB_MARK         4703
 
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)
 #define CM_SNMP_AGENT             "172.31.255.45"
 #define kOID_cmRemoteIpAddress    "1.3.6.1.4.1.4413.2.2.2.1.2.12161.1.2.2.0"
 #define kOID_cmRemoteIpv6Address  "1.3.6.1.4.1.4413.2.2.2.1.2.12161.1.3.2.0"
@@ -549,6 +549,10 @@ int prepare_rabid_rules_v2020Q3B(FILE *filter_fp, FILE *mangle_fp, ip_ver_t ver)
 int prepare_rabid_rules_for_mapt(FILE *filter_fp, ip_ver_t ver);
 
 int firewall_lib_init(void *bus_handle, int sysevent_fd, token_t sysevent_token);
+int platform_hal_remote_management_getport();
+
+void platform_hal_multinet_filter_forward(FILE *filter_fp);
+
 #if defined(CONFIG_KERNEL_NETFILTER_XT_TARGET_CT)
 static int do_lan2wan_helpers(FILE *raw_fp);
 #endif
@@ -735,7 +739,7 @@ static int isNatReady;
 
 static char natip4[20];
 static char captivePortalEnabled[50]; //to ccheck captive portal is enabled or not
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
 static char rfCaptivePortalEnabled[50]; //to check RF captive portal is enabled or not
 #endif
 static int rfstatus = 0;
@@ -933,7 +937,7 @@ static inline int SET_IPT_PRI_MODULD(char *s){
 
 #define PSM_NAME_SPEEDTEST_SERVER_CAPABILITY "eRT.com.cisco.spvtg.ccsp.tr181pa.Device.IP.Diagnostics.X_RDKCENTRAL-COM_SpeedTest.Server.Capability"
 
-#if defined(FEATURE_SUPPORT_RADIUSGREYLIST) && (defined(_COSA_INTEL_XB3_ARM_) || defined(_XB6_PRODUCT_REQ_) || defined (_XB8_PRODUCT_REQ_) || defined (_CBR2_PRODUCT_REQ_))
+#if defined(FEATURE_SUPPORT_RADIUSGREYLIST)
 #define PSM_NAME_RADIUS_GREY_LIST_ENABLED "Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RadiusGreyList.Enable"
 #endif
 /* 
@@ -961,7 +965,7 @@ static int do_block_ports(FILE *filter_fp);
 static int isInRFCaptivePortal();
 
 
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
+#if defined(_PROXY_DNS_)
 void  proxy_dns(FILE *nat_fp,int family);
 
 void get_iface_ipaddr_ula(const char* ifname,char* ipaddr, int max_ip_size);
@@ -5919,7 +5923,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
     * Log probable DoS attack
     */
    //Smurf attack, actually the below rules are to prevent us from being the middle-man host
-#if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
+#if defined(ULOG_TARGET) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
    if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
@@ -5932,13 +5936,13 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined(_PLATFORM_TURRIS_)
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\"\n", logRateLimit);
-#elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
+#elif defined(NFLOG_TARGET)   
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - Smurf Attack\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
 #endif /*_HUB4_PRODUCT_REQ_*/
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type address-mask-request -j xlog_drop_wanattack\n");
-#if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
+#if defined(ULOG_TARGET) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
    if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
@@ -5951,7 +5955,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined(_PLATFORM_TURRIS_)
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j LOG --log-prefix \"DoS Attack - Smurf Attack\"\n", logRateLimit);
-#elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
+#elif defined(NFLOG_TARGET)    
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - Smurf Attack\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp -m icmp --icmp-type timestamp-request %s -j ULOG --ulog-prefix \"DoS Attack - Smurf Attack\" --ulog-cprange 50\n", logRateLimit);
@@ -5960,7 +5964,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
 
    //ICMP Flooding. Mark traffic bit rate > 5/s as attack and limit 6 log entries per hour
    fprintf(fp, "-A wanattack -p icmp -m limit --limit 5/s --limit-burst 10 -j RETURN\n"); //stop traveling the rest of the wanattack chain
-#if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
+#if defined(ULOG_TARGET) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p icmp %s -j LOG --log-prefix \"DoS Attack - ICMP Flooding\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
    if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
@@ -5973,7 +5977,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
    fprintf(fp, "-A wanattack -p icmp %s -j LOG --log-prefix \"DoS Attack - ICMP Flooding\" \n", logRateLimit);
-#elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
+#elif defined(NFLOG_TARGET)    
    fprintf(fp, "-A wanattack -p icmp %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - ICMP Flooding\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p icmp %s -j ULOG --ulog-prefix \"DoS Attack - ICMP Flooding\" --ulog-cprange 50\n", logRateLimit);
@@ -5982,7 +5986,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
 
    //TCP SYN Flooding
    fprintf(fp, "-A wanattack -p tcp --syn -m limit --limit 10/s --limit-burst 20 -j RETURN\n");
-#if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
+#if defined(ULOG_TARGET) /* ULOG target removed in kernels 3.17+ */
    fprintf(fp, "-A wanattack -p tcp --syn %s -j LOG --log-prefix \"DoS Attack - TCP SYN Flooding\" --log-level 7\n", logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
    if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
@@ -5995,7 +5999,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
    fprintf(fp, "-A wanattack -p tcp --syn %s -j LOG --log-prefix \"DoS Attack - TCP SYN Flooding\" \n", logRateLimit);
-#elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
+#elif defined(NFLOG_TARGET)    
    fprintf(fp, "-A wanattack -p tcp --syn %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - TCP SYN Flooding\" --nflog-size 50\n", logRateLimit);
 #else
    fprintf(fp, "-A wanattack -p tcp --syn %s -j ULOG --ulog-prefix \"DoS Attack - TCP SYN Flooding\" --ulog-cprange 50\n", logRateLimit);
@@ -6006,7 +6010,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
    if(isWanReady) {
        /* Allow multicast packet through */
        fprintf(fp, "-A wanattack -p udp -s %s -d 224.0.0.0/8 -j RETURN\n", wan_ip);
-#if defined(_HUB4_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_) /* ULOG target removed in kernels 3.17+ */
+#if defined(ULOG_TARGET) /* ULOG target removed in kernels 3.17+ */
        fprintf(fp, "-A wanattack -s %s %s -j LOG --log-prefix \"DoS Attack - LAND Attack\" --log-level 7\n", wan_ip, logRateLimit);
 #elif defined(_PROPOSED_BUG_FIX_)
        if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
@@ -6019,7 +6023,7 @@ int do_wan2self_attack(FILE *fp,char* wan_ip)
        }
 #elif defined(_PLATFORM_RASPBERRYPI_) || defined (_PLATFORM_TURRIS_)
    fprintf(fp, "-A wanattack -s %s %s -j LOG --log-prefix \"DoS Attack - LAND Attack\" \n", wan_ip, logRateLimit);
-#elif defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) 
+#elif defined(NFLOG_TARGET)        
        fprintf(fp, "-A wanattack -s %s %s -j NFLOG --nflog-group 2 --nflog-prefix \"DoS Attack - LAND Attack\" --nflog-size 50\n", wan_ip, logRateLimit);
 #else
        fprintf(fp, "-A wanattack -s %s %s -j ULOG --ulog-prefix \"DoS Attack - LAND Attack\" --ulog-cprange 50\n", wan_ip, logRateLimit);
@@ -6710,21 +6714,14 @@ static int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
 #endif
 	}
     //remote management is only available on eCM interface if it is enabled
-#ifdef _COSA_INTEL_XB3_ARM_ 
-   if(family == AF_INET)
-        fprintf(filter_fp, "-A wan2self_mgmt -p tcp -m multiport --dports 21,23,%s,%s -j xlog_drop_wan2self\n", httpport, httpsport);
-    else
-        fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m multiport --dports 21,23,%s,%s -j DROP\n", isBridgeMode == 0 ? lan_ifname : cmdiag_ifname, httpport, httpsport);
-         FIREWALL_DEBUG("Exiting do_remote_access_control\n");    
-    return 0;
-#else
+    int port_num;
+    port_num=platform_hal_remote_management_getport(); 
     if(family == AF_INET)
-        fprintf(filter_fp, "-A wan2self_mgmt -p tcp -m multiport --dports 23,%s,%s -j xlog_drop_wan2self\n", httpport, httpsport);
+        fprintf(filter_fp, "-A wan2self_mgmt -p tcp -m multiport --dports %d,%s,%s -j xlog_drop_wan2self\n", port_num, httpport, httpsport);
     else
-        fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m multiport --dports 23,%s,%s -j DROP\n", isBridgeMode == 0 ? lan_ifname : cmdiag_ifname, httpport, httpsport);
+        fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m multiport --dports %d,%s,%s -j DROP\n", isBridgeMode == 0 ? lan_ifname : cmdiag_ifname, port_num, httpport, httpsport);
          FIREWALL_DEBUG("Exiting do_remote_access_control\n");
     return 0;
-#endif
 }
 
 /*
@@ -6865,7 +6862,7 @@ static int do_wan2self_allow(FILE *filter_fp)
 #endif
     return 0;
 }
-#if defined(CISCO_CONFIG_DHCPV6_PREFIX_DELEGATION) && ! defined(_CBR_PRODUCT_REQ_) 
+#if defined(CISCO_CONFIG_DHCPV6_PREFIX_DELEGATION)
 static int prepare_ipv6_multinet(FILE *fp)
 {    
     char active_insts[32] = {0};
@@ -8127,7 +8124,7 @@ static int determine_enforcement_schedule2(FILE *cron_fp, const char *namespace)
    return within_policy_start_stop;
 }
 
-#ifndef _HUB4_PRODUCT_REQ_
+
 static int getipv4_fromhostdesc(char *listname,char *hostdesc, char *ipv4, int ipv4_max_size)
 {
     int count=0, idx, rc;
@@ -8210,7 +8207,6 @@ static int getmacaddress_fromip(char *ipaddress, int iptype, char *mac, int mac_
     v_secure_pclose(fp);
     return 0;
 }
-#endif
 
 /*
  *  Procedure     : do_parental_control_allow_trusted
@@ -8259,7 +8255,7 @@ static int do_parental_control_allow_trusted(FILE *fp, int iptype, const char* l
       if (rc == 0 && query[0] != '\0') this_iptype = atoi(query);
       if (this_iptype != 6) this_iptype = 4;
 
-#if defined(_HUB4_PRODUCT_REQ_) || defined(FEATURE_MAPT)
+#if defined(FEATURE_MAPT)
       /* Add the service rules for V6 table on MAPT line and Dual stack, since this rules were added only for V4, needed for v6 also. 
          As of now 'this_iptype' value is always '4', blocking the rule for v6 */
       if ((this_iptype == iptype) || (iptype == 6))
@@ -9987,7 +9983,7 @@ static void do_add_TCP_MSS_rules(FILE *mangle_fp)
 static int do_lan2wan(FILE *mangle_fp, FILE *filter_fp, FILE *nat_fp)
 {
    FIREWALL_DEBUG("Entering do_lan2wan\n");
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)
    if (isNatReady)
    {
        FILE *f = NULL;
@@ -11150,71 +11146,8 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
     
     //zqiu: Mesh >>
 #if defined(ENABLE_FEATURE_MESHWIFI)
-#if defined(_COSA_INTEL_XB3_ARM_) // XB3 ARM
-    fprintf(filter_fp, "-A INPUT -i l2sd0.112 -d 169.254.0.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i l2sd0.112 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i l2sd0.113 -d 169.254.1.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i l2sd0.113 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i l2sd0.4090 -d 192.168.251.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i l2sd0.4090 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    //RDKB-15951
-    fprintf(filter_fp, "-A INPUT -i br403 -d 192.168.245.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i br403 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-#elif defined(_WNXL11BWL_PRODUCT_REQ_) 
-    fprintf(filter_fp, "-A INPUT -i brlan112 -d 169.254.70.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan112 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan113 -d 169.254.71.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan113 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-#elif defined(_XB7_PRODUCT_REQ_) || defined (_CBR2_PRODUCT_REQ_)
-    fprintf(filter_fp, "-A INPUT -i brlan112 -d 169.254.0.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan112 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan112 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o brlan112 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o brlan112 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan112 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan112 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o brlan112 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan112 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
-
-    fprintf(filter_fp, "-A INPUT -i brlan113 -d 169.254.1.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan113 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan113 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o brlan113 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o brlan113 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan113 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan113 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o brlan113 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan113 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
-
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-#elif defined (INTEL_PUMA7) || (defined (_COSA_BCM_ARM_) && !defined(_CBR_PRODUCT_REQ_) && !defined(_HUB4_PRODUCT_REQ_)) || defined(_COSA_QCA_ARM_) // ARRIS XB6 ATOM, TCXB6
-    fprintf(filter_fp, "-A INPUT -i ath12 -d 169.254.0.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i ath12 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o ath12 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath12 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
-
-    fprintf(filter_fp, "-A INPUT -i ath13 -d 169.254.1.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i ath13 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o erouter0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan0 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i brlan1 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o brlan0 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -o brlan1 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i erouter0 -o ath13 -j DROP\n");
-    fprintf(filter_fp, "-A FORWARD -i ath13 -d 192.168.100.1/32 -p tcp -m multiport --dport 22,80,443 -j DROP\n");
-
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
+#if defined (MULTINET_FILTER_FORWARD) // ARRIS XB6 ATOM, TCXB6
+    platform_hal_multinet_filter_forward(filter_fp); 
 #elif defined (_PLATFORM_TURRIS_)
     fprintf(filter_fp, "-A INPUT -i wifi2 -d 169.254.0.0/24 -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i wifi2 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
@@ -11232,15 +11165,6 @@ static int prepare_multinet_filter_forward (FILE *filter_fp)
     fprintf(filter_fp, "-A INPUT -i brlan112 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i brlan113 -d 169.254.1.0/24 -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i brlan113 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i br403 -d 192.168.245.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i br403 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brebhaul -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-#elif defined(_HUB4_PRODUCT_REQ_)
-    fprintf(filter_fp, "-A INPUT -i brlan6 -d 169.254.0.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan6 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan7 -d 169.254.1.0/24 -j ACCEPT\n");
-    fprintf(filter_fp, "-A INPUT -i brlan7 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i br403 -d 192.168.245.0/24 -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i br403 -m pkttype ! --pkt-type unicast -j ACCEPT\n");
     fprintf(filter_fp, "-A INPUT -i brebhaul -d 169.254.85.0/24 -j ACCEPT\n");
@@ -11363,7 +11287,7 @@ static int prepare_multinet_mangle(FILE *mangle_fp) {
    return 0;
 }
 
-#if defined (INTEL_PUMA7)
+#if defined (MULTINET_V6)
 static int prepare_multinet_mangle_v6(FILE *mangle_fp) {
    unsigned int iterator;
    char          name[MAX_QUERY];
@@ -11486,7 +11410,7 @@ static int isInCaptivePortal()
 //RF Captive Portal
 static int isInRFCaptivePortal()
 {
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
    int retCode = 0;
 
    retCode=syscfg_get(NULL, "rf_captive_portal", rfCaptivePortalEnabled, sizeof(rfCaptivePortalEnabled));
@@ -11506,7 +11430,7 @@ static int isInRFCaptivePortal()
    return 0;
 }
 
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
 static int do_ipv4_norf_captiveportalrule(FILE *nat_fp)
 {
     if (!nat_fp)
@@ -11535,7 +11459,7 @@ static int do_ipv4_norf_captiveportalrule(FILE *nat_fp)
 }
 #endif
 
-#if defined (SR300_FEATURE_SELFHEAL) || defined (HUB4_FEATURE_SELFHEAL)
+#if defined (_SELFHEAL_ENABLE_RULE_)
 static int do_ipv4_selfheal_enable_rule(FILE *nat_fp)
 {
     char captivePortalEnabled[16] = { 0 };
@@ -11884,7 +11808,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(mangle_fp, "-A POSTROUTING -j postrouting_qos\n");
    fprintf(mangle_fp, "-A POSTROUTING -j postrouting_lan2lan\n");
 
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef PREROUTING_WANIF
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",current_wan_ifname);
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",ecm_wan_ifname);
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",emta_wan_ifname);
@@ -11903,7 +11827,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(nat_fp, ":%s ACCEPT [0:0]\n", "POSTROUTING");
    fprintf(nat_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
 
-#if defined(FEATURE_SUPPORT_RADIUSGREYLIST) && (defined(_COSA_INTEL_XB3_ARM_) || defined(_XB6_PRODUCT_REQ_) && !defined(_XB7_PRODUCT_REQ_))
+#if defined(FEATURE_SUPPORT_RADIUSGREYLIST)
     /*
      *RDKB-33651 :
      *    If RadiusGrayList is enabled/true, Then open port #3799 in WAN interface to pre route RADIUS disconnect
@@ -11917,12 +11841,6 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
         if(strValue != NULL && strncmp("1", strValue, 1) == 0)
         {
            FIREWALL_DEBUG("Open the port 3799 in WAN interface for RADIUS GreyList Support\n");
-#if defined(_COSA_INTEL_XB3_ARM_)
-           fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 3799 -j DNAT --to 192.168.251.254\n",current_wan_ifname);
-#endif
-#if (defined(_XB6_PRODUCT_REQ_) && !defined(_XB7_PRODUCT_REQ_))
-	   fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 3799 -j DNAT --to 192.168.147.100\n",current_wan_ifname);
-#endif
         }
         else
            FIREWALL_DEBUG("PSM_NAME_RADIUS_GREY_LIST_ENABLED val: %s\n" COMMA strValue);
@@ -11940,10 +11858,10 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(nat_fp, "-A PREROUTING -m physdev --physdev-out %s -j ACCEPT\n", emta_wan_ifname);
    
 #endif
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
    fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_noRFCP_redirect");
 #endif
-#if defined (SR300_FEATURE_SELFHEAL) || defined (HUB4_FEATURE_SELFHEAL)
+#if defined (_SELFHEAL_ENABLE_RULE_)
    fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_selfheal_redirect");
 #endif
    fprintf(nat_fp, ":%s - [0:0]\n", "prerouting_ephemeral");
@@ -11975,16 +11893,17 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
    redirect_dns_to_extender(nat_fp,AF_INET);
 #endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
-#endif 
+#endif
 
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
+#if defined(_PROXY_DNS_) 
    proxy_dns(nat_fp,AF_INET);
 #endif
 
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
    do_ipv4_norf_captiveportalrule (nat_fp);
 #endif
-#if defined (SR300_FEATURE_SELFHEAL) || defined (HUB4_FEATURE_SELFHEAL)
+
+#if defined (_SELFHEAL_ENABLE_RULE_)
    do_ipv4_selfheal_enable_rule (nat_fp);
 #endif
 
@@ -12098,7 +12017,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    }
 #endif // FEATURE_MAPT
 
-#if !defined(FEATURE_MAPT) || !defined(_HUB4_PRODUCT_REQ_)
+#if !defined(FEATURE_MAPT)
    fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromwan_todmz\n", current_wan_ifname);
    fprintf(nat_fp, "-A POSTROUTING -j postrouting_ephemeral\n");
 // This breaks emta DNS routing on XF3. We may need some special rule here.
@@ -12137,7 +12056,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(filter_fp, "-A INPUT -i host0 -s 192.168.147.0/255.255.255.0 -j ACCEPT\n");
    fprintf(filter_fp, "-A OUTPUT -o host0 -d 192.168.147.0/255.255.255.0 -j ACCEPT\n");
 #endif
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef ICMP_DROP
    fprintf(filter_fp, "-A OUTPUT -p icmp -m icmp --icmp-type 3 -j DROP\n");
 #endif
    fprintf(filter_fp, "-A OUTPUT -o lo -p tcp -m tcp --sport 49152:49153 -j ACCEPT\n");
@@ -12223,7 +12142,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(filter_fp, ":%s - [0:0]\n", "moca_isolation");
 #endif
    //>>DOS
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef WANDOSATTACK
    fprintf(filter_fp, ":%s - [0:0]\n", "wandosattack");
    fprintf(filter_fp, ":%s - [0:0]\n", "mtadosattack");
 #endif
@@ -12262,7 +12181,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
        fprintf(filter_fp, ":%s - [0:0]\n", "tr69_filter");
        fprintf(filter_fp, "-A INPUT -p tcp -m tcp --dport 7547 -j tr69_filter\n");
    }
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef ICMP_DROP   
    fprintf(filter_fp, "-A INPUT -p icmp -m state --state ESTABLISHED -m limit --limit 5/sec --limit-burst 10 -j ACCEPT\n");
    fprintf(filter_fp, "-A INPUT -p icmp -m state --state ESTABLISHED -j DROP\n");
 #endif
@@ -12322,7 +12241,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    // Create iptable chain to ratelimit remote management(8080, 8181) packets
    do_webui_rate_limit(filter_fp);
        
-#if !defined(_COSA_INTEL_XB3_ARM_)
+#if defined(ENABLE_FILTER_PORT_MAP)   
    filterPortMap(filter_fp);
 #endif
 #if defined(_COSA_BCM_ARM_) && !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_TURRIS_)
@@ -12532,7 +12451,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    prepare_ipc_filter(filter_fp);
 
    //>>DOS
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef WANDOSATTACK   
    //fprintf(filter_fp, "-I INPUT -i erouter0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j wandosattack\n");
    //fprintf(filter_fp, "-I INPUT -i erouter0 -p udp -m udp -j wandosattack\n");
    fprintf(filter_fp, "-I INPUT -i wan0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j wandosattack\n");
@@ -12593,7 +12512,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(filter_fp, "-I FORWARD 3 -i %s -o br403 -j ACCEPT\n", current_wan_ifname);
 #endif
 
-#if defined (INTEL_PUMA7) || (_COSA_INTEL_XB3_ARM_)
+#if defined FORWARD_CONNTRACK
    //ARRISXB6-8429
    fprintf(filter_fp, "-I FORWARD -m conntrack --ctdir original -m connbytes --connbytes 0:15 --connbytes-dir original --connbytes-mode packets -j GWMETA --dis-pp\n");
    fprintf(filter_fp, "-I FORWARD -m conntrack --ctdir reply -m connbytes --connbytes 0:15 --connbytes-dir reply --connbytes-mode packets -j GWMETA --dis-pp\n");
@@ -12640,7 +12559,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
       //do_lan2wan_IoT_Allow(filter_fp);
       do_wan2lan_IoT_Allow(filter_fp);
 
-#if defined (INTEL_PUMA7) || ((defined (_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || defined(_COSA_QCA_ARM_)) && !defined(_CBR_PRODUCT_REQ_)) // ARRIS XB6 ATOM, TCXB6
+#if defined (_BLOCK_FORWARDING_BRIDGE_)
       // Block forwarding between bridges.
       fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", lan_ifname, iot_ifName);
       fprintf(filter_fp, "-A FORWARD -i %s -o %s -j DROP\n", XHS_IF_NAME, iot_ifName);
@@ -12703,7 +12622,7 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
        fprintf(filter_fp, "-A general_input -i brlan0 ! -s 192.168.100.3 -d 192.168.100.1 -j xlog_drop_lan2self\n");
    }
  
-#if defined(FEATURE_SUPPORT_RADIUSGREYLIST) && ( defined (_XB7_PRODUCT_REQ_) || defined (_XB8_PRODUCT_REQ_) || defined (_CBR2_PRODUCT_REQ_) )
+#if defined(FEATURE_SUPPORT_RADIUSGREYLIST)
      int RPsmGet = CCSP_SUCCESS;
      char *strvalue = NULL;
      RPsmGet = PSM_VALUE_GET_STRING(PSM_NAME_RADIUS_GREY_LIST_ENABLED, strvalue);
@@ -13037,7 +12956,7 @@ static int do_raw_table_nowan(FILE *fp)
 }
 #endif
 
-#ifdef INTEL_PUMA7
+#ifdef RAW_TABLE_PUMA7
 static int do_raw_table_puma7(FILE *fp)
 {
    FIREWALL_DEBUG("Entering do_raw_table_puma7 \n"); 
@@ -13239,7 +13158,7 @@ static void prepare_idm_firewall(FILE * filter_fp)
 }
 #endif
 
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
+#if defined(_PROXY_DNS_)
 void get_iface_ipaddr_ula(const char* ifname,char* ipaddr, int max_ip_size)
 {
    char prefix[128] = {0};
@@ -13514,7 +13433,7 @@ static int prepare_enabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *na
    //do_raw_ephemeral(raw_fp);
    //do_raw_table_general_rules(raw_fp);
    //do_raw_table_nowan(raw_fp);
-#ifdef INTEL_PUMA7
+#ifdef RAW_TABLE_PUMA7
    do_raw_table_puma7(raw_fp);
 #endif
    #ifdef RDKB_EXTENDER_ENABLED
@@ -13604,7 +13523,7 @@ WAN_FAILOVER_SUPPORT_CHECk_END
    prepare_MoCA_bridge_firewall(raw_fp, mangle_fp, nat_fp, filter_fp);
 #endif
 
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)   
  /* To avoid open ssh connection to CM IP TCXB6-2879*/
    if (!isBridgeMode)
    {
@@ -13682,7 +13601,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    fprintf(raw_fp, "*raw\n");
    fprintf(raw_fp, ":%s ACCEPT [0:0]\n", "PREROUTING");
    fprintf(raw_fp, ":%s ACCEPT [0:0]\n", "OUTPUT");
-#ifdef INTEL_PUMA7
+#ifdef RAW_TABLE_PUMA7   
    do_raw_table_puma7(raw_fp);
 #endif
 
@@ -13727,7 +13646,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
 #ifdef DSLITE_FEATURE_SUPPORT  
    add_dslite_mss_clamping(mangle_fp);
 #endif
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef PREROUTING_WANIF
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",current_wan_ifname);
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",ecm_wan_ifname);
    fprintf(mangle_fp, "-A PREROUTING -i %s -m conntrack --ctstate INVALID -j DROP\n",emta_wan_ifname);
@@ -13801,7 +13720,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    }
 #endif /*WIFI_MANAGE_SUPPORTED*/
    //>>DOS
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef WANDOSATTACK   
    fprintf(filter_fp, ":%s - [0:0]\n", "wandosattack");
    fprintf(filter_fp, ":%s - [0:0]\n", "mtadosattack");
 #endif
@@ -13848,8 +13767,8 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
        do_remote_access_control(NULL, filter_fp, AF_INET);
        WAN_FAILOVER_SUPPORT_CHECk_END
    }
-
-#ifdef _COSA_INTEL_XB3_ARM_
+   
+#ifdef ICMP_DROP
    fprintf(filter_fp, "-A INPUT -p icmp -m state --state NEW,ESTABLISHED -m limit --limit 5/sec --limit-burst 10 -j ACCEPT\n");
    fprintf(filter_fp, "-A INPUT -p icmp -m state --state NEW,ESTABLISHED -j DROP\n");
 #endif
@@ -13897,7 +13816,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    // Video Analytics Firewall rule to allow port 58081 only from LAN interface
    do_OpenVideoAnalyticsPort (filter_fp);
 
-#if !defined(_COSA_INTEL_XB3_ARM_)
+#if defined(ENABLE_FILTER_PORT_MAP)
    filterPortMap(filter_fp);
 #endif
 
@@ -13945,8 +13864,8 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    #if defined(CONFIG_CCSP_LAN_HTTP_ACCESS)
    lan_http_access(filter_fp);
    #endif
-
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+   
+#if defined(IPTABLE_CM_SNMP_AGENT)
    if (isBridgeMode)
    {
        FILE *f = NULL;
@@ -13971,7 +13890,7 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
    }
 #endif
 
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef ICMP_DROP
    fprintf(filter_fp, "-A OUTPUT -p icmp -m icmp --icmp-type 3 -j DROP\n");
 #endif
    fprintf(filter_fp, ":%s ACCEPT [0:0]\n", "FORWARD");
@@ -14342,7 +14261,7 @@ static void do_ipv6_sn_filter(FILE* fp) {
 	prepare_xconf_rules(fp);
 #endif
 
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef PREROUTING_FLAG_WANIF
         fprintf(fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",current_wan_ifname);
         fprintf(fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",ecm_wan_ifname);
         fprintf(fp, "-A PREROUTING -i %s -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j DROP\n",emta_wan_ifname);
@@ -14502,7 +14421,7 @@ static void do_ipv6_nat_table(FILE* fp)
 #endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
 #endif 
 
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
+#if defined(_PROXY_DNS_)
    proxy_dns(fp,AF_INET6);
 #endif
 
@@ -14527,7 +14446,7 @@ static void do_ipv6_nat_table(FILE* fp)
    memset(IPv6, 0, INET6_ADDRSTRLEN);
    sysevent_get(sysevent_fd, sysevent_token, "lan_ipaddr_v6", IPv6, sizeof(IPv6));
 
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVEPORTAL_)
    if(rfstatus == 1)
    {
       fprintf(fp, ":%s - [0:0]\n", "prerouting_noRFCP_redirect");
@@ -14743,7 +14662,7 @@ int prepare_ipv6_firewall(const char *fw_file)
    else
    {
    #endif
-      #ifdef INTEL_PUMA7
+      #ifdef RAW_TABLE_PUMA7
          fprintf(raw_fp, "*raw\n");
          do_raw_table_puma7(raw_fp);
       #endif
@@ -14792,7 +14711,7 @@ int prepare_ipv6_firewall(const char *fw_file)
 #ifdef XDNS_ENABLE
     do_dns_route(nat_fp, 6);
 #endif
-#ifdef INTEL_PUMA7
+#ifdef MULTINET_V6
     prepare_multinet_mangle_v6(mangle_fp);
 #endif 
 //#if defined(MOCA_HOME_ISOLATION)
@@ -14928,8 +14847,7 @@ clean_up_files:
 static void do_ipv6_filter_table(FILE *fp){
 	FIREWALL_DEBUG("Inside do_ipv6_filter_table \n");
    int inf_num = 0;
-   
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)   
    FILE *f = NULL;
    char request[256], response[256], cm_ipv6addr[40];
    unsigned int a[16] = {0};
@@ -14953,7 +14871,7 @@ static void do_ipv6_filter_table(FILE *fp){
 #endif
 #endif //_HUB4_PRODUCT_REQ_
    //>>DOS
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef WANDOSATTACK   
    fprintf(fp, ":%s - [0:0]\n", "wandosattack");
    fprintf(fp, ":%s - [0:0]\n", "mtadosattack");
 #endif
@@ -14980,7 +14898,7 @@ static void do_ipv6_filter_table(FILE *fp){
        fprintf(fp, "-A LOG_TR69_DROP -j DROP\n");
    }
 
-#ifdef _COSA_INTEL_XB3_ARM_
+#ifdef WANDOSATTACK
    fprintf(fp, "-I INPUT -i wan0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j wandosattack\n");
    fprintf(fp, "-I INPUT -i wan0 -p udp -m udp -j wandosattack\n");
    fprintf(fp, "-I INPUT -i mta0 -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j mtadosattack\n");
@@ -15035,7 +14953,7 @@ static void do_ipv6_filter_table(FILE *fp){
    // Video Analytics Firewall rule to allow port 58081 only from LAN interface
    do_OpenVideoAnalyticsPort (fp);
 
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)   
    /* To avoid open ssh connection to CM IP TCXB6-2879*/
    snprintf(request, 256, "snmpget -cpub -v2c -Ov %s %s", CM_SNMP_AGENT, kOID_cmRemoteIpv6Address);
 
@@ -15561,7 +15479,7 @@ v6GPFirewallRuleNext:
       fprintf(fp, "-A INPUT -i brlan4 -j ACCEPT \n");
       fprintf(fp, "-A INPUT -i brlan5 -j ACCEPT \n");
       fprintf(fp, "-A INPUT -i brpublic -j ACCEPT \n");
-#if defined (_XB8_PRODUCT_REQ_) && defined(RDK_ONEWIFI)
+#if defined(RDK_ONEWIFI)
       fprintf(fp, "-A INPUT -i bropen6g -j ACCEPT \n");
       fprintf(fp, "-A INPUT -i brsecure6g -j ACCEPT \n");
 #endif
@@ -15588,7 +15506,7 @@ v6GPFirewallRuleNext:
       fprintf(fp, "-A FORWARD -i brlan4 -o brlan4 -j ACCEPT\n");
       fprintf(fp, "-A FORWARD -i brlan5 -o brlan5 -j ACCEPT\n");
       fprintf(fp, "-A FORWARD -i brpublic -o brpublic -j ACCEPT\n");
-#if defined (_XB8_PRODUCT_REQ_) && defined(RDK_ONEWIFI)
+#if defined(RDK_ONEWIFI)
       fprintf(fp, "-A FORWARD -i bropen6g -o bropen6g -j ACCEPT\n");
       fprintf(fp, "-A FORWARD -i brsecure6g -o brsecure6g -j ACCEPT\n");
 #endif
@@ -15661,7 +15579,7 @@ v6GPFirewallRuleNext:
          fprintf(fp, "-A FORWARD -i %s -o %s -m pkttype --pkt-type unicast ! -s %s -j LOG_FORWARD_DROP\n", lan_ifname, wan6_ifname, lan_prefix);
       }
 
-#if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_)
+#if defined(IPTABLE_CM_SNMP_AGENT)
       if (isNatReady)
       {
           FILE *f = NULL;
