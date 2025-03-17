@@ -48,22 +48,20 @@
 #include <sysevent/sysevent.h>
 #include "safec_lib_common.h"
 
-#if defined(MULTILAN_FEATURE) || defined(INTEL_PUMA7) || defined(_HUB4_PRODUCT_REQ_)
+#if defined(MULTILAN_FEATURE)
 #include "ccsp_psm_helper.h"
 #include <ccsp_base_api.h>
 #include "ccsp_memory.h"
 #endif
 
-#ifdef _HUB4_PRODUCT_REQ_
 #include "ccsp_dm_api.h"
 #include "ccsp_custom.h"
 #define TRUE 1
 #define FALSE 0
-#endif
 
 #define PROG_NAME       "SERVICE-IPV6"
 
-#if defined(INTEL_PUMA7) || defined(MULTILAN_FEATURE) || defined(_HUB4_PRODUCT_REQ_)
+#if defined(MULTILAN_FEATURE)
 #define CCSP_SUBSYS                 "eRT."
 #define L3_DM_PREFIX                "dmsb.l3net."
 #define L3_DM_IPV6_ENABLE_PREFIX    "IPv6Enable"
@@ -95,7 +93,7 @@ bool del_addr6_flg = true;
 #define DHCPV6S_CONF_FILE           "/etc/dibbler/server.conf"
 #define DHCPV6S_NAME                "dhcpv6s"
 #define CMD_BUF_SIZE              255
-#if defined(INTEL_PUMA7) || defined(MULTILAN_FEATURE)
+#if defined(MULTILAN_FEATURE)
 #define BRIDGE_MODE_STRLEN          4
 #endif
 
@@ -1462,7 +1460,7 @@ static int lan_addr6_unset(struct serv_ipv6 *si6)
     return 0;
 }
 
-#ifdef _HUB4_PRODUCT_REQ_
+#ifdef _LAN_ULA_ENABLE_
 static int getLanUlaInfo(int *ula_enable)
 {
     char  *pUla_enable = NULL;
@@ -1807,7 +1805,7 @@ OPTIONS:
                     fprintf(stderr, "gen_dibbler_conf -- Box is not in captive portal mode \n");
                 }
             }
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_ENABLE_RF_CAPTIVE_PORTAL_)
             char rfCpEnable[6] = {0};
             char rfCpMode[6] = {0};
             int inRfCaptivePortal = 0;
@@ -1839,7 +1837,7 @@ OPTIONS:
             if (opt.pt_client[0]) {
                 if (opt.tag == 23) {//dns
                     char dns_str[256] = {0};
-#ifdef _HUB4_PRODUCT_REQ_
+#ifdef _LAN_ULA_ENABLE_
 		    int ula_enable = 0;
 		    int result = 0;
 		    result = getLanUlaInfo(&ula_enable);
@@ -1855,7 +1853,7 @@ OPTIONS:
 					{
 
 						memset( dns_str, 0, sizeof( dns_str ) );
-#ifdef _HUB4_PRODUCT_REQ_
+#ifdef _LAN_ULA_ENABLE_
                                                 if (!strncmp(l_cSecWebUI_Enabled, "true", 4) && (!ula_enable))
 #else
 						if (!strncmp(l_cSecWebUI_Enabled, "true", 4))
@@ -1869,7 +1867,7 @@ OPTIONS:
                                                         strcat(dns_str," ");
                                                     }
                                                 }
-#ifdef _HUB4_PRODUCT_REQ_
+#ifdef _LAN_ULA_ENABLE_
 						/* RDKB-50535 send ULA address as DNS address only when lan UNA is enabled */
 						if(ula_enable)
 #endif
@@ -2105,7 +2103,7 @@ static int serv_ipv6_restart(struct serv_ipv6 *si6)
 static int serv_ipv6_init(struct serv_ipv6 *si6)
 {
     char buf[16];
-#if defined(MULTILAN_FEATURE) || defined(_HUB4_PRODUCT_REQ_)
+#if defined(MULTILAN_FEATURE)
     int ret = 0;
     char* pCfg = CCSP_MSG_BUS_CFG;
 #endif
@@ -2118,7 +2116,7 @@ static int serv_ipv6_init(struct serv_ipv6 *si6)
         return -1;
     }
 
-#if defined(MULTILAN_FEATURE) || defined(_HUB4_PRODUCT_REQ_)
+#if defined(MULTILAN_FEATURE)
     ret = CCSP_Message_Bus_Init((char *)service_ipv6_component_id, pCfg, &bus_handle, (CCSP_MESSAGE_BUS_MALLOC)Ansc_AllocateMemory_Callback, Ansc_FreeMemory_Callback);
     if (ret == -1) {
         fprintf(stderr, "%s: DBUS connection failed \n", __FUNCTION__);
@@ -2169,7 +2167,7 @@ static int serv_ipv6_init(struct serv_ipv6 *si6)
 static int serv_ipv6_term(struct serv_ipv6 *si6)
 {
     sysevent_close(si6->sefd, si6->setok);
-#if defined(MULTILAN_FEATURE) || defined(_HUB4_PRODUCT_REQ_)
+#if defined(MULTILAN_FEATURE)
     if (bus_handle != NULL) {
         fprintf(stderr, "Closing DBUS connection \n");
         CCSP_Message_Bus_Exit(bus_handle);

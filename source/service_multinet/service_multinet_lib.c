@@ -76,7 +76,7 @@
 #define BIT_MASK 0xFC
 #endif
 
-#if defined (INTEL_PUMA7) || defined(MULTILAN_FEATURE)
+#if defined(MULTILAN_FEATURE)
 //Intel Proposed RDKB Bug Fix
 #define LAN_CONFIG_FILE "/etc/lan.cfg"
 #define LAN_PORT_MAP_FILE "/var/tmp/map/mapping_table.txt"
@@ -84,10 +84,10 @@
 #define SW_TYPE_KEY "Type=SW"
 #endif
 
-#if defined (INTEL_PUMA7)
+#if defined (CLEAR_CPE_TABLE_CMD)
 /* Command for clearing CPE table on Puma 7 */
 #define CLEAR_CPE_TABLE_COMMAND "ncpu_exec -e service_bridge.sh clear_cpe_table"
-#elif defined (_COSA_INTEL_XB3_ARM_)
+#else
 /* Command for clearing CPE table on Puma 6 */
 #define CLEAR_CPE_TABLE_COMMAND "echo 'LearnFrom=CPE_DYNAMIC' > /proc/net/dbrctl/delalt"
 #endif
@@ -111,7 +111,7 @@ static SERVICE_STATUS check_status(PMember live_members, int numLiveMembers);
 static int resolve_member_diff(PL2Net network, PMember members, int* numMembers, PMember live_members, int* numLiveMembers, PMember keep_members, int* numKeepMembers); 
 static int isMemberEqual(PMember a, PMember b);
 
-#if defined (INTEL_PUMA7) || defined(MULTILAN_FEATURE)
+#if defined(MULTILAN_FEATURE)
 //Intel Proposed RDKB Bug Fix
 /* Get the interface name from the port name
  * ifName would be the real interface name if it's not switch port.

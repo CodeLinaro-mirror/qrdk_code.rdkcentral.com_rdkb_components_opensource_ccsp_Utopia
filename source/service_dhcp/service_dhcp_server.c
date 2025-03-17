@@ -927,7 +927,7 @@ int dhcp_server_start (char *input)
             }
             print_uptime("boot_to_ETH_uptime",NULL, NULL);
             print_with_uptime("LAN initization is complete notify SSID broadcast");
-            #if (defined _COSA_INTEL_XB3_ARM_)
+            #if (defined _RPC_ADVERTISE_SSID_)
                 snprintf(l_cRpc_Cmd, sizeof(l_cRpc_Cmd), "rpcclient %s \"/bin/touch /tmp/.advertise_ssids\"", g_cAtom_Arping_IP);
             #else
                 snprintf(l_cRpc_Cmd, sizeof(l_cRpc_Cmd), "touch /tmp/.advertise_ssids");
@@ -1257,7 +1257,7 @@ void resync_to_nonvol(char *RemPools)
 		}
 		if(strncmp(asyn,"",1) == 0)
 		{
-			#if (defined _COSA_INTEL_XB3_ARM_)
+			#if (defined _DHCP_ASYNC_IPV4_EVENT_)
 			    fprintf(g_fArmConsoleLog,"\nSERVICE DHCP : skip ipv4async event for xhome in xb3");
 		    #else
 				memset(l_cSystemCmd,0,sizeof(l_cSystemCmd));

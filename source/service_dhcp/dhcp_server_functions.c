@@ -34,6 +34,7 @@
 #include <telemetry_busmessage_sender.h>
 #include "safec_lib_common.h"
 #include "secure_wrapper.h"
+#include "rdkb_global_device.h"
 
 #define HOSTS_FILE              "/etc/hosts"
 #define HOSTNAME_FILE           "/etc/hostname"
@@ -943,7 +944,7 @@ int prepare_dhcp_conf (char *input)
     char l_cNetwork_Res[8] = {0}, l_cLocalDhcpConf[32] = {0};
     char l_cLanIPAddress[16] = {0}, l_cLanNetMask[16] = {0}, l_cLan_if_name[16] = {0};
     char l_cCaptivePortalEn[8] = {0}, l_cRedirect_Flag[8] = {0}, l_cMigCase[8] = {0};
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVE_PORTAL_ENABLE_)
     char l_cRfCPFeatureEnabled[8] = {0}, l_cRfCPEnabled[8] = {0};
 #endif
     char l_cWifi_Not_Configured[8] = {0};
@@ -1208,7 +1209,7 @@ int prepare_dhcp_conf (char *input)
     syscfg_get(NULL, "lan_ifname", l_cLan_if_name, sizeof(l_cLan_if_name));
     syscfg_get(NULL, "CaptivePortal_Enable", l_cCaptivePortalEn, sizeof(l_cCaptivePortalEn));
     syscfg_get(NULL, "redirection_flag", l_cRedirect_Flag, sizeof(l_cRedirect_Flag));
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVE_PORTAL_ENABLE_)
     syscfg_get(NULL, "enableRFCaptivePortal", l_cRfCPFeatureEnabled, sizeof(l_cRfCPFeatureEnabled));
     syscfg_get(NULL, "rf_captive_portal", l_cRfCPEnabled, sizeof(l_cRfCPEnabled));
 #endif
@@ -1380,7 +1381,7 @@ int prepare_dhcp_conf (char *input)
 
 	if (l_bCaptive_Check)
 	{
-#if defined (_XB6_PRODUCT_REQ_)
+#if defined (_RF_CAPTIVE_PORTAL_ENABLE_)
            if ((!strncmp(l_cRfCPFeatureEnabled,"true",4)) && (!strncmp(l_cRfCPEnabled,"true",4)))
            {
                 l_bRfCp = TRUE;
@@ -1535,7 +1536,6 @@ int prepare_dhcp_conf (char *input)
 		fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-optsfile=%s\n", DHCP_OPTIONS_FILE);
 	}
 //Ethernet Backhaul changes for plume pods   
-#if defined (_XB6_PRODUCT_REQ_) || defined (_HUB4_PRODUCT_REQ_)
 #ifndef MODEM_ONLY_SUPPORT
         fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=vendor:Plume,43,tag=123\n");
         fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=vendor:PP203X,43,tag=123\n");
@@ -1562,7 +1562,6 @@ int prepare_dhcp_conf (char *input)
         }
 
 #endif
-#endif 
 	if ((NULL == input) || 
 		((NULL != input) && (strncmp(input, "dns_only", 8)))) //not dns_only case
 	{
@@ -1571,7 +1570,7 @@ int prepare_dhcp_conf (char *input)
 		prepare_dhcp_options_wan_dns();
 	}
   
-#if defined (_XB6_PRODUCT_REQ_) || defined (_CBR_PRODUCT_REQ_)
+#if defined (_DHCP_SERVER_CONFIG_FILES_CHECK_)
     {
         struct in_addr ipv4Addr;
         int    ret = -1;
@@ -1702,154 +1701,19 @@ int prepare_dhcp_conf (char *input)
 	}
 
 	fprintf(g_fArmConsoleLog, "DHCP server configuring for Mesh network\n");
-#if defined (_COSA_INTEL_XB3_ARM_)
-   	fprintf(l_fLocal_Dhcp_ConfFile, "interface=l2sd0.112\n");
-	fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite\n"); 
 
-	// Add l2sd0.112 custom dns server configuration
-	if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-	{
-		fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=l2sd0.112,6,%s\n", l_cWan_Dhcp_Dns);
-		fprintf(g_fArmConsoleLog, "DHCP_SERVER : [l2sd0.112] dhcp-option=l2sd0.112,6,%s\n", l_cWan_Dhcp_Dns);
-	}
-	
-   	fprintf(l_fLocal_Dhcp_ConfFile, "interface=l2sd0.113\n");
-	fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.1.5,169.254.1.253,255.255.255.0,infinite\n"); 
-
-	// Add l2sd0.113 custom dns server configuration
-	if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-	{
-		fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=l2sd0.113,6,%s\n", l_cWan_Dhcp_Dns);
-		fprintf(g_fArmConsoleLog, "DHCP_SERVER : [l2sd0.113] dhcp-option=l2sd0.113,6,%s\n", l_cWan_Dhcp_Dns);
-	}
-        
-        // RDKB-15951 Mesh Bhaul vlan address pool
-   	fprintf(l_fLocal_Dhcp_ConfFile, "interface=br403\n");
-	fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=192.168.245.2,192.168.245.253,255.255.255.0,infinite\n"); 
-
-	// Add l2sd0.1060 custom dns server configuration
-	if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-	{
-		fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-		fprintf(g_fArmConsoleLog, "DHCP_SERVER : [br403] dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-	}
-
-   	fprintf(l_fLocal_Dhcp_ConfFile, "interface=l2sd0.4090\n");
-	fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=192.168.251.2,192.168.251.253,255.255.255.0,infinite\n"); 
-
-	// Add l2sd0.4090 custom dns server configuration
-	if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-	{
-		fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=l2sd0.4090,6,%s\n", l_cWan_Dhcp_Dns);
-		fprintf(g_fArmConsoleLog, "DHCP_SERVER : [l2sd0.4090] dhcp-option=l2sd0.4090,6,%s\n", l_cWan_Dhcp_Dns);
-	}
- 
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brebhaul\n");
-	fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.85.5,169.254.85.253,255.255.255.0,infinite\n");
-
-        if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-        {
-                fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brebhaul,6,%s\n", l_cWan_Dhcp_Dns);
-                fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brebhaul] dhcp-option=brebhaul,6,%s\n", l_cWan_Dhcp_Dns);
-        }
-	
-#elif defined (INTEL_PUMA7) || (defined (_COSA_BCM_ARM_) && !defined(_CBR_PRODUCT_REQ_)) && !defined(MODEM_ONLY_SUPPORT) || defined(_COSA_QCA_ARM_) // ARRIS XB6 ATOM, TCXB6 
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=ath12\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite\n"); 
-
-		// Add ath12 custom dns server configuration
-		if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-		{
-			fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=ath12,6,%s\n", l_cWan_Dhcp_Dns);
-			fprintf(g_fArmConsoleLog, "DHCP_SERVER : [ath12] dhcp-option=ath12,6,%s\n", l_cWan_Dhcp_Dns);
-		}
-		
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=ath13\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.1.5,169.254.1.253,255.255.255.0,infinite\n"); 
-
-		// Add ath12 custom dns server configuration
-		if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-		{
-			fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=ath13,6,%s\n", l_cWan_Dhcp_Dns);
-			fprintf(g_fArmConsoleLog, "DHCP_SERVER : [ath13] dhcp-option=ath13,6,%s\n", l_cWan_Dhcp_Dns);
-		}
-     
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=br403\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=192.168.245.2,192.168.245.253,255.255.255.0,infinite\n");
-
-        // Add br403 custom dns server configuration
-        if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-        {
-                fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-                fprintf(g_fArmConsoleLog, "DHCP_SERVER : [br403] dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-        }
-
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brebhaul\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.85.5,169.254.85.253,255.255.255.0,infinite\n");
-
-        // Add brehaul custom dns server configuration
-        if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-        {
-                fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brebhaul,6,%s\n", l_cWan_Dhcp_Dns);
-                fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brebhaul] dhcp-option=brebhaul,6,%s\n", l_cWan_Dhcp_Dns);
-        }
-#endif
-
-#if defined (_HUB4_PRODUCT_REQ_)
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan6\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite\n");
-        
-        
-                // Add brlan112 custom dns server configuration
+        for (int i=0; i<SIZE; i++) {
+		fprintf(l_fLocal_Dhcp_ConfFile, "%s\n", dhcp_conf_params[i].interface);
+		fprintf(l_fLocal_Dhcp_ConfFile, "%s\n", dhcp_conf_params[i].dhcp_range);
+                // Add custom dns server configuration
                 if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
                 {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan6,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan6] dhcp-option=brlan6,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan7\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.1.5,169.254.1.253,255.255.255.0,infinite\n");
-
-                // Add brlan113 custom dns server configuration
-                if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-                {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan7,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan7] dhcp-option=brlan7,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-
-       fprintf(l_fLocal_Dhcp_ConfFile, "interface=br403\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=192.168.245.2,192.168.245.253,255.255.255.0,infinite\n");
-
-        // Add br403 custom dns server configuration
-        if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-        {
-                fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-                fprintf(g_fArmConsoleLog, "DHCP_SERVER : [br403] dhcp-option=br403,6,%s\n", l_cWan_Dhcp_Dns);
-        }
-#endif
-
-#if defined(_XB7_PRODUCT_REQ_) && !defined(MODEM_ONLY_SUPPORT)
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan112\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.0.5,169.254.0.253,255.255.255.0,infinite\n");
+                        fprintf(l_fLocal_Dhcp_ConfFile, "%s%s\n", dhcp_conf_params[i].dhcp_option, l_cWan_Dhcp_Dns);
+                        fprintf(g_fArmConsoleLog, "%s%s\n", dhcp_conf_params[i].dhcp_server, l_cWan_Dhcp_Dns);
+                 }
+	}
 
 
-                // Add brlan112 custom dns server configuration
-                if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-                {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan112,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan112] dhcp-option=brlan112,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan113\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.1.5,169.254.1.253,255.255.255.0,infinite\n");
-
-                // Add brlan113 custom dns server configuration
-                if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-                {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan113,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan113] dhcp-option=brlan113,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-#endif
 #if defined (WIFI_MANAGE_SUPPORTED)
         #define BUFF_LEN_8 8
         char aParamVal[BUFF_LEN_8];
@@ -1863,29 +1727,6 @@ int prepare_dhcp_conf (char *input)
             }
         }
 #endif /*WIFI_MANAGE_SUPPORTED*/
-
-#if defined(_WNXL11BWL_PRODUCT_REQ_) || defined (_SCER11BEL_PRODUCT_REQ_)
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan112\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.70.5,169.254.70.253,255.255.255.0,infinite\n");
-
-
-                // Add brlan112 custom dns server configuration
-                if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-                {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan112,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan112] dhcp-option=brlan112,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-
-        fprintf(l_fLocal_Dhcp_ConfFile, "interface=brlan113\n");
-        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-range=169.254.71.5,169.254.71.253,255.255.255.0,infinite\n");
-
-                // Add brlan113 custom dns server configuration
-                if( l_bDhcpNs_Enabled && l_bIsValidWanDHCPNs )
-                {
-                        fprintf(l_fLocal_Dhcp_ConfFile, "dhcp-option=brlan113,6,%s\n", l_cWan_Dhcp_Dns);
-                        fprintf(g_fArmConsoleLog, "DHCP_SERVER : [brlan113] dhcp-option=brlan113,6,%s\n", l_cWan_Dhcp_Dns);
-                }
-#endif
 
 #if defined (_PLATFORM_TURRIS_)
         //Wifi Backhaul link local connections

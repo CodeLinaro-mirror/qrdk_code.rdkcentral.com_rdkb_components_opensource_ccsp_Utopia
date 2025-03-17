@@ -32,15 +32,13 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 **********************************************************************/
+#include "rdkb_global_device.h"
 
 #ifndef _SRVMGR_H_
 #define _SRVMGR_H_
 
-#if defined (_CBR_PRODUCT_REQ_) || defined (_XB6_PRODUCT_REQ_)
-#define CONSOLE_LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-#define CONSOLE_LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
 #define DBG_PRINT(fmt ...)     {\
 										FILE     *fp        = NULL;\

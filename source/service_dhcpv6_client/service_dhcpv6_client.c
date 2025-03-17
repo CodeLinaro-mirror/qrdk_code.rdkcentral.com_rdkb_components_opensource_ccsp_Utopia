@@ -34,6 +34,7 @@
 #include <safec_lib_common.h>
 #include <secure_wrapper.h>
 #include <libnet.h>
+#include "rdkb_global_device.h"
 
 #define SERVICE_NAME    "dhcpv6_client"
 #define DHCPV6_CONF_FILE    "/etc/dhcp6c.conf"
@@ -60,13 +61,10 @@ const char* const g_cComponent_id = "ccsp.servicedhcpv6client";
 void* g_vBus_handle = NULL;
 FILE* g_fArmConsoleLog = NULL;
 
-#if defined (_XB6_PRODUCT_REQ_) || defined(_CBR_PRODUCT_REQ_) || defined (_XB7_PRODUCT_REQ_)
-#define CONSOLE_LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-#define CONSOLE_LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
-#if defined(_COSA_INTEL_XB3_ARM_) || defined(INTEL_PUMA7)
+#ifndef _DIBBLER_SUPPORT_
 #define DHCPV6_BINARY   "ti_dhcp6c"
 #define DHCPV6_PID_FILE "/var/run/erouter_dhcp6c.pid"
 #else
@@ -227,29 +225,22 @@ void dhcpv6_client_service_start ()
             fp  = fopen (DHCP6C_PROGRESS_FILE, "w");
             fclose(fp);
             fprintf(stderr, "SERVICE_DHCP6C : Starting DHCPv6 Client from service_dhcpv6_client binary\n");
-#if defined(_COSA_INTEL_XB3_ARM_) || defined(INTEL_PUMA7)
+#ifndef _DIBBLER_SUPPORT_
             if (strncmp(l_cDibblerEnable, "true", 4))
             {
                 fprintf(stderr, "SERVICE_DHCP6C : Starting ti_dhcp6c\n");
                 v_secure_system("ti_dhcp6c -i %s -p %s -plugin /fss/gw/lib/libgw_dhcp6plg.so",l_cWanIfname,DHCPV6_PID_FILE);
             }
-            else
-            {
-                if(0 != mkdir(DIBBLER_INFO_DIR, 0777))
-                {
-                    fprintf(stderr, "SERVICE_DHCP6C : Failed to create %s Directory\n",DIBBLER_INFO_DIR);
-                }
-                fprintf(stderr, "SERVICE_DHCP6C : Starting dibbler client\n");
-                v_secure_system("sh /lib/rdk/dibbler-init.sh");
-                v_secure_system("%s start","dibbler-client");
-            }
-#else
+#endif
             if(0 != mkdir(DIBBLER_INFO_DIR, 0777))
             {
                 fprintf(stderr, "SERVICE_DHCP6C : Failed to create %s Directory\n",DIBBLER_INFO_DIR);
             }
             fprintf(stderr, "SERVICE_DHCP6C : Starting dibbler client\n");
             v_secure_system("sh /lib/rdk/dibbler-init.sh");
+#if defined(_DIBBLER_SUPPORT_)
+            v_secure_system("%s start","dibbler-client");
+#else
             v_secure_system("%s start",DHCPV6_BINARY);
 #endif
             remove_file(DHCP6C_PROGRESS_FILE);
@@ -265,7 +256,7 @@ void dhcpv6_client_service_stop ()
 {
     fprintf(stderr, "SERVICE_DHCP6C : SERVICE STOP\n");
 
-#if defined(_COSA_INTEL_XB3_ARM_) || defined(INTEL_PUMA7)
+#if defined(_DHCPV6_CLIENT_SERVICE_STOP_)
     char l_cDibblerEnable[BUFF_LEN_8] = {0}, l_cDSLiteEnable[BUFF_LEN_8] = {0};
 
     syscfg_get(NULL, "dibbler_client_enable_v2", l_cDibblerEnable, sizeof(l_cDibblerEnable));

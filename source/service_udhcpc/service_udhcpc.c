@@ -72,6 +72,7 @@
 #include <stdint.h>
 #include "secure_wrapper.h"
 #include  "safec_lib_common.h"
+#include "rdkb_global_device.h"
 
 #ifdef FEATURE_SUPPORT_ONBOARD_LOGGING
 #include <rdk_debug.h>
@@ -89,11 +90,8 @@
 #define RESOLVE_CONF_BIN_FULL_PATH  "/sbin/resolvconf"
 #define IP_UTIL_BIN_FULL_PATH "/sbin/ip.iproute2"
 
-#if defined (_XB6_PRODUCT_REQ_) || defined(_CBR_PRODUCT_REQ_) || defined (_XB7_PRODUCT_REQ_)
-#define CONSOLE_LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-#define CONSOLE_LOG_FILE   "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
 #define RESOLV_CONF "/etc/resolv.conf"
 #define RESOLV_CONF_TMP "/tmp/resolv_temp.conf"

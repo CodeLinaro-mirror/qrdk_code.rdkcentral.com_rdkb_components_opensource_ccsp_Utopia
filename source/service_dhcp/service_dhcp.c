@@ -40,6 +40,7 @@
 #include "service_ipv4.h"
 #include "errno.h"
 #include "util.h"
+#include "rdkb_global_device.h"
 
 #define isValidSubnetByte(byte) (((byte == 255) || (byte == 254) || (byte == 252) || \
                                   (byte == 248) || (byte == 240) || (byte == 224) || \
@@ -57,11 +58,8 @@
 #define IOT_SERVICE_PATH        "/etc/utopia/service.d"
 #define SERVICE_MULTINET_PATH   "/etc/utopia/service.d/service_multinet"
 
-#if defined (_XB6_PRODUCT_REQ_) || defined(_CBR_PRODUCT_REQ_) || defined (_XB7_PRODUCT_REQ_)
-#define CONSOLE_LOG_FILE "/rdklogs/logs/Consolelog.txt.0"
-#else
-#define CONSOLE_LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
-#endif
+//UTOPIA_LOG_FILE is defined in rdkb_global_device.h
+#define LOG_FILE UTOPIA_LOG_FILE
 
 const char* const g_cComponent_id = "ccsp.servicedhcp";
 void* g_vBus_handle = NULL;
