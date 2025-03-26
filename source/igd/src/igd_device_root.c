@@ -80,6 +80,7 @@
 #include "pal_kernel.h"
 #include "igd_platform_independent_inf.h"
 #include "igd_utility.h"
+#include "platform_hal.h"
 
 #define DEFAULT_WEB_DIR "/var/IGD"
 
@@ -140,6 +141,8 @@ LOCAL INT32 _igd_root_device_desc_file(INOUT FILE *fp,IN const CHAR *uuid)
 {
 	if(fp==NULL)
 		return -1;
+	char serial_number[128] = {'\0'} ;
+	platform_hal_GetSerialNumber(serial_number);
 	fprintf(fp, "<?xml version=\"1.0\"?>\n");
 	fprintf(fp, "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n");
 		fprintf(fp, "<specVersion>\n");
@@ -155,7 +158,7 @@ LOCAL INT32 _igd_root_device_desc_file(INOUT FILE *fp,IN const CHAR *uuid)
 			fprintf(fp, "<modelName>%s</modelName>\n",(char *)MODULE_NAME);
 			fprintf(fp, "<modelNumber>%s</modelNumber>\n",(char *)MODULE_NUMBER);
 			fprintf(fp, "<modelURL>%s</modelURL>\n",MODULE_URL);
-			fprintf(fp, "<serialNumber>%s</serialNumber>\n",IGD_pii_get_serial_number());
+			fprintf(fp, "<serialNumber>%s</serialNumber>\n",serial_number);
 			fprintf(fp, "<UDN>%s</UDN>\n", uuid);
 			fprintf(fp, "<UPC>%s</UPC>\n",(char *)UPC);
 			fprintf(fp, "<serviceList>\n");

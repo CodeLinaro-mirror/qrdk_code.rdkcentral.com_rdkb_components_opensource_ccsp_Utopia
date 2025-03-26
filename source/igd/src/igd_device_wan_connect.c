@@ -71,6 +71,8 @@
 
 #include "igd_service_wan_connect.h"
 
+#include "platform_hal.h"
+
 #ifndef LOG_ENTER_FUNCTION
 #define LOG_ENTER_FUNCTION  RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.IGD", "entering %s", __func__)
 #endif
@@ -170,6 +172,8 @@ struct upnp_device *IGD_wan_connection_device_init (IN VOID* input_index_struct,
         return NULL;            
     }
 
+    char serial_no[128] = {'\0'};
+    platform_hal_GetSerialNumber(serial_number);
     /*generate device description file head*/
     fprintf(wan_desc_file,
 "    <device>\n"
@@ -193,8 +197,8 @@ struct upnp_device *IGD_wan_connection_device_init (IN VOID* input_index_struct,
         (char *)MODULE_NAME,
         (char *)MODULE_NUMBER,
         MODULE_URL,
-        IGD_pii_get_serial_number(),
-        udn,
+	serial_no,
+	udn,
         (char *)UPC
         );
     /*init services*/
