@@ -106,7 +106,7 @@ static int convert = 0;
 #define RETRY_COUNT 3
 
 //UTOPIA_LOG_FILE is defined in rdkb_global_device.h
-#define LOG_FILE UTOPIA_LOG_FILE
+#define CONSOLE_LOG_FILE UTOPIA_LOG_FILE
 
 #define APPLY_PRINT(fmt ...)   {\
    FILE *logfp = fopen ( LOG_FILE , "a+");\

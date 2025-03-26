@@ -59,7 +59,7 @@
 #define SERVICE_MULTINET_PATH   "/etc/utopia/service.d/service_multinet"
 
 //UTOPIA_LOG_FILE is defined in rdkb_global_device.h
-#define LOG_FILE UTOPIA_LOG_FILE
+#define CONSOLE_LOG_FILE UTOPIA_LOG_FILE
 
 const char* const g_cComponent_id = "ccsp.servicedhcp";
 void* g_vBus_handle = NULL;

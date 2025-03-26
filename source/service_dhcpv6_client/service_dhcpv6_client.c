@@ -62,7 +62,7 @@ void* g_vBus_handle = NULL;
 FILE* g_fArmConsoleLog = NULL;
 
 //UTOPIA_LOG_FILE is defined in rdkb_global_device.h
-#define LOG_FILE UTOPIA_LOG_FILE
+#define CONSOLE_LOG_FILE UTOPIA_LOG_FILE
 
 #ifndef _DIBBLER_SUPPORT_
 #define DHCPV6_BINARY   "ti_dhcp6c"

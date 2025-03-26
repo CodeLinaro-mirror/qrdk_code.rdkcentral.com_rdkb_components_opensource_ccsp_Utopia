@@ -91,7 +91,7 @@
 #define IP_UTIL_BIN_FULL_PATH "/sbin/ip.iproute2"
 
 //UTOPIA_LOG_FILE is defined in rdkb_global_device.h
-#define LOG_FILE UTOPIA_LOG_FILE
+#define CONSOLE_LOG_FILE UTOPIA_LOG_FILE
 
 #define RESOLV_CONF "/etc/resolv.conf"
 #define RESOLV_CONF_TMP "/tmp/resolv_temp.conf"

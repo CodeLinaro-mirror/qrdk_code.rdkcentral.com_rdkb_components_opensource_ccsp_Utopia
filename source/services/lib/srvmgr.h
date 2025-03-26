@@ -38,7 +38,7 @@
 #define _SRVMGR_H_
 
 //UTOPIA_LOG_FILE is defined in rdkb_global_device.h
-#define LOG_FILE UTOPIA_LOG_FILE
+#define CONSOLE_LOG_FILE UTOPIA_LOG_FILE
 
 #define DBG_PRINT(fmt ...)     {\
 										FILE     *fp        = NULL;\
